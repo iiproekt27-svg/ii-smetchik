@@ -317,6 +317,26 @@ with tab_est:
         for w in warns:
             st.warning(w)
 
+        if not est.rooms.empty:
+            st.subheader("Стоимость по помещениям")
+            st.caption("Накладные, прибыль, непредвиденные и НДС распределены по помещениям так же, как в общей "
+                       "смете, поэтому сумма строк равна итогу. Работы без привязки к помещению (вывоз мусора, "
+                       "электрика на весь объект) — отдельной строкой.")
+            r1, r2 = st.columns([3, 2])
+            with r1:
+                st.dataframe(est.rooms, hide_index=True, width="stretch", column_config={
+                    **{c: st.column_config.NumberColumn(format="localized") for c in
+                       ["Работы, ₸", "Материалы, ₸", "Итого с накладными и НДС, ₸"]},
+                    "Доля, %": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.1f%%"),
+                    "Основные статьи": st.column_config.TextColumn(width="large")})
+            with r2:
+                import altair as alt
+                st.altair_chart(alt.Chart(est.rooms).mark_bar().encode(
+                    x=alt.X("Итого с накладными и НДС, ₸:Q", title="₸, с накладными и НДС"),
+                    y=alt.Y("Помещение:N", sort="-x", title=None, axis=alt.Axis(labelLimit=180)),
+                    tooltip=["Помещение", alt.Tooltip("Итого с накладными и НДС, ₸:Q", format=",.0f"),
+                             alt.Tooltip("Доля, %:Q")]), width="stretch")
+
         st.subheader("Ведомость объёмов работ")
         st.dataframe(qty_df.rename(columns={"room": "Помещение", "rate_code": "Код", "name": "Наименование",
                                             "unit": "Ед.", "quantity": "Кол-во", "formula": "Как посчитано",

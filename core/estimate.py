@@ -18,11 +18,15 @@ class EstimateParams:
     vat_enabled: bool = True
 
 
+COMMON_ROOM = "Общие работы по объекту"
+
+
 @dataclass
 class Estimate:
     lines: pd.DataFrame
     summary: List[tuple] = field(default_factory=list)
     total: float = 0.0
+    rooms: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def qty_dataframe(qty: List[QtyLine]) -> pd.DataFrame:
@@ -69,4 +73,39 @@ def build_estimate(qty_df: pd.DataFrame, rates: pd.DataFrame, p: EstimateParams 
         (f"НДС ({p.vat_pct:g}%)" if p.vat_enabled else "НДС (не начисляется)", vat),
         ("ВСЕГО по смете", total),
     ]
-    return Estimate(lines=df, summary=[(k, round(v)) for k, v in summary], total=round(total))
+    return Estimate(lines=df, summary=[(k, round(v)) for k, v in summary], total=round(total),
+                    rooms=room_breakdown(qty_df, rates, p, round(total)))
+
+
+def room_breakdown(qty_df: pd.DataFrame, rates: pd.DataFrame, p: EstimateParams, total: float) -> pd.DataFrame:
+    """Стоимость по помещениям. Накладные и прибыль распределяются пропорционально работам, непредвиденные —
+    прямым затратам, НДС — сверху, как в общей смете, поэтому сумма по помещениям равна итогу сметы."""
+    d = qty_df.copy()
+    d["room"] = d["room"].fillna("").astype(str).str.strip().replace("", COMMON_ROOM)
+    known = d["rate_code"].isin(rates.index)
+    d["work"] = d["quantity"] * d["rate_code"].map(rates["price_work"]).where(known, 0.0)
+    d["mat"] = d["quantity"] * d["rate_code"].map(rates["price_material"]).where(known, 0.0)
+    d["cost"] = d["work"] + d["mat"]
+    vat = 1 + (p.vat_pct / 100 if p.vat_enabled else 0)
+    rows = []
+    order = list(dict.fromkeys(r for r in d["room"] if r != COMMON_ROOM))
+    if (d["room"] == COMMON_ROOM).any():
+        order.append(COMMON_ROOM)
+    for room in order:
+        g = d[d["room"] == room]
+        work, mat = float(g["work"].sum()), float(g["mat"].sum())
+        full = (work * (1 + (p.overhead_pct + p.profit_pct) / 100) + (work + mat) * p.contingency_pct / 100
+                + mat) * vat
+        top = g.groupby("name", sort=False)["cost"].sum().sort_values(ascending=False).head(3)
+        rows.append({"Помещение": room, "Работы, ₸": round(work), "Материалы, ₸": round(mat),
+                     "Итого с накладными и НДС, ₸": full, "Основные статьи": ", ".join(top.index)})
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    out["Итого с накладными и НДС, ₸"] = out["Итого с накладными и НДС, ₸"].round().astype(int)
+    # копейки от округления — в самую дорогую строку, чтобы сумма совпала с «ВСЕГО по смете»
+    diff = int(total) - int(out["Итого с накладными и НДС, ₸"].sum())
+    out.loc[out["Итого с накладными и НДС, ₸"].idxmax(), "Итого с накладными и НДС, ₸"] += diff
+    s = out["Итого с накладными и НДС, ₸"].sum()
+    out.insert(4, "Доля, %", (out["Итого с накладными и НДС, ₸"] / s * 100).round(1) if s else 0.0)
+    return out

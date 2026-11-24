@@ -127,6 +127,32 @@ def test_exports():
     assert to_pdf("Тест", est, "Пояснение")[:4] == b"%PDF"
 
 
+def test_room_breakdown_sums_to_total():
+    """Сумма по помещениям равна итогу сметы; работы без помещения — отдельной строкой."""
+    from core.estimate import COMMON_ROOM, EstimateParams
+
+    for p in (EstimateParams(), EstimateParams(vat_enabled=False, overhead_pct=15, contingency_pct=0)):
+        df, est, _ = calculate(sample_spec(), RATES, p)
+        rooms = est.rooms
+        assert list(rooms["Помещение"]) == ["Комната", "Санузел", COMMON_ROOM]  # ELE-03 без помещения
+        assert rooms["Итого с накладными и НДС, ₸"].sum() == est.total
+        assert abs(rooms["Доля, %"].sum() - 100) < 0.5
+        direct = dict(est.summary)["Прямые затраты"]
+        assert abs((rooms["Работы, ₸"] + rooms["Материалы, ₸"]).sum() - direct) <= len(est.lines)
+    wet = rooms.set_index("Помещение").loc["Санузел", "Основные статьи"]
+    assert wet  # три самые дорогие статьи помещения
+
+
+def test_room_breakdown_in_excel():
+    import openpyxl, io
+    df, est, _ = calculate(sample_spec(), RATES)
+    wb = openpyxl.load_workbook(io.BytesIO(to_excel("Тест", df, est, RATES)))
+    ws = wb["По помещениям"]
+    assert wb.sheetnames.index("По помещениям") == 1
+    assert ws["A4"].value == "Комната"
+    assert ws.cell(row=4 + len(est.rooms), column=4).value == est.total
+
+
 def test_ai_request_shape(monkeypatch):
     """Проверяем, что запрос к Gemini собирается корректно (без реального вызова API)."""
     from types import SimpleNamespace
