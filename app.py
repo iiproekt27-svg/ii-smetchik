@@ -1,0 +1,388 @@
+"""ИИ-сметчик — веб-интерфейс (Streamlit).
+
+Запуск:  streamlit run app.py
+"""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from core import calculate, load_rates
+from core import ai
+from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, review
+from core.dxf_reader import read_dxf
+from core.estimate import EstimateParams
+from core.export import to_excel, to_pdf
+from core.rates import RU_HEADERS
+from core.ru_ui import russify
+from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
+                         Room)
+
+st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide",
+                   menu_items={"About": "ИИ-сметчик — ведомость объёмов работ и предварительная смета "
+                                        "по описанию объекта или чертежу. Команда Ctrl+C Ctrl+V, РПЗС 25-7."})
+russify()
+
+EXAMPLE = ("Двухкомнатная квартира в новостройке, черновая отделка, высота потолков 2,8 м. "
+           "Гостиная 5×4 м, спальня 4×3,5 м, кухня 3,5×3 м, коридор 3×1,6 м, совмещённый санузел 2,5×2 м. "
+           "Нужен ремонт под ключ: стяжка во всех помещениях, штукатурка стен. В комнатах ламинат и покраска стен, "
+           "на кухне керамогранит и обои, в санузле плитка на пол и стены. Потолки натяжные. "
+           "4 межкомнатные двери 0,9×2,1 м, входная дверь уже стоит. Три окна 1,5×1,5 м — окна не меняем, "
+           "только откосы. Электрика: по 4 розетки в комнатах и на кухне, 2 в санузле.")
+
+ENUM_COLS = {"floor_finish": FLOOR_LABELS, "wall_finish": WALL_LABELS, "ceiling_finish": CEILING_LABELS}
+OPEN_LABELS = {"door": "дверь межкомнатная", "entrance_door": "дверь входная", "window": "окно"}
+PART_LABELS = {"gkl": "ГКЛ", "gasblock": "газоблок", "brick": "кирпич"}
+
+
+NUM_RE = r"^\s*(\d+([.,]\d+)?)?\s*$"
+
+
+def txt(x) -> str:
+    """Число для текстовой ячейки: пусто вместо None."""
+    return "" if x is None or pd.isna(x) else f"{x:g}"
+
+
+def opt_num(label: str, help_: str = "необязательно") -> st.column_config.TextColumn:
+    return st.column_config.TextColumn(label, help=help_, validate=NUM_RE)
+
+
+def money(v: float) -> str:
+    return f"{v:,.0f} ₸".replace(",", " ")
+
+
+# ---------------------------------------------------------------- состояние
+ss = st.session_state
+ss.setdefault("spec", None)
+ss.setdefault("ver", 0)
+ss.setdefault("review", None)
+
+
+def set_spec(spec: ObjectSpec):
+    ss.spec = spec
+    ss.ver += 1
+    ss.review = None
+
+
+# ---------------------------------------------------------------- боковая панель
+with st.sidebar:
+    st.header("⚙️ Параметры")
+    rates_file = st.file_uploader("Свои расценки (CSV/XLSX)", type=["csv", "xlsx"],
+                                  help="Колонки: Код, Раздел, Наименование, Ед., Цена работ, Цена материалов "
+                                       "(можно и латиницей: code, section, name, unit, price_work, price_material)")
+    try:
+        rates = load_rates(rates_file) if rates_file else load_rates()
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Не удалось прочитать расценки: {e}")
+        rates = load_rates()
+    if rates_file:
+        st.caption(f"В справочнике {len(rates)} расценок (ваша база)")
+    else:
+        n_est = int((rates["note"] == "оценка").sum())
+        n_part = int((rates["note"] == "частично оценка").sum())
+        st.caption(f"В справочнике {len(rates)} расценок: рыночные цены Казахстана на ноябрь 2026 "
+                   f"(прайсы подрядчиков Алматы и Kaspi), источник у каждой цены. "
+                   f"По оценке, без открытого источника: {n_est}; частично по оценке: {n_part}.")
+    ceiling = st.number_input("Высота потолков по умолчанию, м", 2.0, 6.0, 2.7, 0.05)
+    params = EstimateParams(
+        overhead_pct=st.number_input("Накладные, % от работ", 0.0, 50.0, 10.0, 1.0),
+        profit_pct=st.number_input("Сметная прибыль, % от работ", 0.0, 50.0, 8.0, 1.0),
+        contingency_pct=st.number_input("Непредвиденные, % от прямых", 0.0, 20.0, 3.0, 0.5),
+        vat_enabled=st.checkbox("Начислять НДС", True),
+        vat_pct=st.number_input("НДС, %", 0.0, 30.0, 16.0, 1.0),
+    )
+    st.divider()
+    if ai_available():
+        order = ai.providers()
+        names = {"gemini": "Gemini", "groq": "Groq"}
+        text = f"ИИ подключён: основной — {names[order[0]]}"
+        if len(order) > 1:
+            text += ", запасной — " + ", ".join(names[p] for p in order[1:])
+        st.success(text)
+        st.caption("Модели: " + "; ".join({"gemini": f"Gemini — {ai.MODEL} и запасные",
+                                           "groq": f"Groq — {ai.GROQ_MODEL}"}[p] for p in order))
+    else:
+        st.warning("ИИ не подключён: впишите GEMINI_API_KEY и/или GROQ_API_KEY в файл .env. "
+                   "Без ключа работают DXF и ручной ввод.")
+    with st.expander("Справочник расценок"):
+        st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
+
+st.title("📐 ИИ-сметчик")
+st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
+           "Каждая строка показывает, откуда взялось число.")
+
+tab_in, tab_obj, tab_est, tab_ai = st.tabs(["1. Исходные данные", "2. Объект", "3. Ведомость и смета",
+                                            "4. ИИ-проверка"])
+
+# ---------------------------------------------------------------- 1. ввод
+with tab_in:
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        if st.button("Подставить пример описания"):
+            ss.desc = EXAMPLE
+        desc = st.text_area("Описание объекта и требуемых работ", key="desc", height=220,
+                            placeholder="Например: квартира 2 комнаты, гостиная 5×4 м, … ламинат, покраска стен …")
+    with c2:
+        files = st.file_uploader("Чертёж: DXF (точная геометрия), PDF или скан/фото (PNG, JPG)",
+                                 type=["dxf", "pdf", "png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
+        sample = Path(__file__).parent / "samples" / "квартира_2к.dxf"
+        use_sample = sample.exists() and st.checkbox("Использовать пример чертежа квартира_2к.dxf")
+
+    def dxf_specs():
+        out = []
+        paths = [sample] if use_sample else []
+        for f in files or []:
+            if f.name.lower().endswith(".dxf"):
+                tmp = Path(tempfile.mkdtemp()) / f.name
+                tmp.write_bytes(f.getvalue())
+                paths.append(tmp)
+        for p in paths:
+            out.append(read_dxf(p, ceiling_height=ceiling))
+        if not out:
+            return None
+        merged = out[0]
+        for s in out[1:]:
+            merged.rooms += s.rooms
+            merged.openings += s.openings
+            merged.partitions += s.partitions
+            merged.assumptions += s.assumptions
+        return merged
+
+    b1, b2 = st.columns(2)
+    if b1.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
+        try:
+            dxf = dxf_specs()
+            others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
+            if not (desc.strip() or others or dxf):
+                st.error("Добавьте описание или файл чертежа")
+            else:
+                with st.spinner("ИИ читает исходные данные…"):
+                    spec = extract_spec(rates, desc, others, dxf, ceiling)
+                set_spec(spec)
+                st.success(f"Распознано помещений: {len(spec.rooms)}, проёмов: {len(spec.openings)} "
+                           f"(модель {ai.last_model}). Проверьте вкладку «2. Объект».")
+        except AIUnavailable as e:
+            st.error(str(e))
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Ошибка чтения: {e}")
+    if b2.button("📏 Только DXF, без ИИ", use_container_width=True):
+        try:
+            dxf = dxf_specs()
+            if dxf is None:
+                st.error("Загрузите DXF или отметьте пример чертежа")
+            else:
+                set_spec(dxf)
+                st.success(f"Из DXF: помещений {len(dxf.rooms)}, проёмов {len(dxf.openings)}. "
+                           "Отделку задайте на вкладке «2. Объект».")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Не удалось прочитать DXF: {e}")
+    if st.button("Начать с пустого объекта (ручной ввод)"):
+        set_spec(ObjectSpec(ceiling_height=ceiling))
+
+spec: ObjectSpec | None = ss.spec
+
+# ---------------------------------------------------------------- 2. объект
+with tab_obj:
+    if spec is None:
+        st.info("Сначала загрузите данные на вкладке «1. Исходные данные».")
+    else:
+        v = ss.ver
+        a, b = st.columns([3, 1])
+        name = a.text_input("Название объекта", spec.object_name, key=f"name{v}")
+        h = b.number_input("Высота потолков, м", 2.0, 6.0, float(spec.ceiling_height), 0.05, key=f"h{v}")
+
+        st.subheader("Помещения")
+        rdf = pd.DataFrame([r.model_dump() for r in spec.rooms],
+                           columns=list(Room.model_fields))
+        for col, labels in ENUM_COLS.items():
+            rdf[col] = rdf[col].map(labels)
+        # Необязательные числа — текстом: пустая ячейка остаётся пустой (а не «None»), можно вводить «2,5».
+        for col in ["length", "width", "area", "perimeter", "height"]:
+            rdf[col] = rdf[col].map(txt)
+        rdf["source"] = rdf["source"].fillna("")
+        rooms_ed = st.data_editor(
+            rdf, num_rows="dynamic", key=f"rooms{v}", hide_index=True, use_container_width=True,
+            column_config={
+                "name": "Помещение", "length": opt_num("Длина, м"), "width": opt_num("Ширина, м"),
+                "area": opt_num("Площадь, м²"), "perimeter": opt_num("Периметр, м"),
+                "height": opt_num("Высота, м", "пусто — общая высота потолков"),
+                "floor_finish": st.column_config.SelectboxColumn("Пол", options=list(FLOOR_LABELS.values())),
+                "wall_finish": st.column_config.SelectboxColumn("Стены", options=list(WALL_LABELS.values())),
+                "ceiling_finish": st.column_config.SelectboxColumn("Потолок", options=list(CEILING_LABELS.values())),
+                "wet": "Мокрая зона", "screed": "Стяжка", "plaster_walls": "Штукатурка",
+                "source": "Источник",
+            })
+
+        st.subheader("Проёмы")
+        odf = pd.DataFrame([o.model_dump() for o in spec.openings], columns=list(Opening.model_fields))
+        odf["kind"] = odf["kind"].map(OPEN_LABELS)
+        odf["room"] = odf["room"].fillna("")
+        room_opts = [r for r in rooms_ed["name"].dropna().tolist()]
+        open_ed = st.data_editor(
+            odf, num_rows="dynamic", key=f"open{v}", hide_index=True, use_container_width=True,
+            column_config={"kind": st.column_config.SelectboxColumn("Тип", options=list(OPEN_LABELS.values())),
+                           "width": "Ширина, м", "height": "Высота, м", "count": "Кол-во",
+                           "room": st.column_config.SelectboxColumn("Помещение", options=room_opts)})
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Новые перегородки")
+            pdf_ = pd.DataFrame([p.model_dump() for p in spec.partitions], columns=list(Partition.model_fields))
+            pdf_["material"] = pdf_["material"].map(PART_LABELS)
+            pdf_["height"] = pdf_["height"].map(txt)
+            pdf_["room"] = pdf_["room"].fillna("")
+            part_ed = st.data_editor(
+                pdf_, num_rows="dynamic", key=f"part{v}", hide_index=True, use_container_width=True,
+                column_config={"length": "Длина, м", "height": opt_num("Высота, м", "пусто — общая высота"),
+                               "material": st.column_config.SelectboxColumn("Материал", options=list(PART_LABELS.values())),
+                               "room": "Помещение"})
+        with c2:
+            st.subheader("Дополнительные работы")
+            edf = pd.DataFrame([e.model_dump() for e in spec.extra_works], columns=list(ExtraWork.model_fields))
+            extra_ed = st.data_editor(
+                edf, num_rows="dynamic", key=f"extra{v}", hide_index=True, use_container_width=True,
+                column_config={"rate_code": st.column_config.SelectboxColumn("Код", options=rates.index.tolist()),
+                               "quantity": "Кол-во", "reason": "Обоснование"})
+
+        if spec.assumptions:
+            with st.expander(f"Допущения ({len(spec.assumptions)})", expanded=True):
+                for s in spec.assumptions:
+                    st.markdown(f"- {s}")
+
+        # --- обратная сборка ObjectSpec из таблиц
+        inv = lambda d: {v_: k for k, v_ in d.items()}
+
+        def num(x):
+            if x is None or (not isinstance(x, str) and pd.isna(x)):
+                return None
+            s = str(x).strip().replace(",", ".").replace(" ", "")
+            try:
+                return float(s) if s else None
+            except ValueError:
+                return None
+
+        def opt(x):
+            return None if x is None or (not isinstance(x, str) and pd.isna(x)) or not str(x).strip() else str(x)
+
+        rooms = []
+        for r in rooms_ed.to_dict("records"):
+            if not r.get("name") or pd.isna(r.get("name")):
+                continue
+            rooms.append(Room(
+                name=str(r["name"]), length=num(r["length"]), width=num(r["width"]), area=num(r["area"]),
+                perimeter=num(r["perimeter"]), height=num(r["height"]),
+                floor_finish=inv(FLOOR_LABELS).get(r["floor_finish"], "none"),
+                wall_finish=inv(WALL_LABELS).get(r["wall_finish"], "none"),
+                ceiling_finish=inv(CEILING_LABELS).get(r["ceiling_finish"], "none"),
+                wet=bool(r["wet"]) if not pd.isna(r["wet"]) else False,
+                screed=bool(r["screed"]) if not pd.isna(r["screed"]) else False,
+                plaster_walls=bool(r["plaster_walls"]) if not pd.isna(r["plaster_walls"]) else False,
+                source="" if pd.isna(r["source"]) else str(r["source"])))
+        openings = [Opening(kind=inv(OPEN_LABELS).get(o["kind"], "door"), width=float(o["width"]),
+                            height=float(o["height"]), count=int(o["count"] if not pd.isna(o["count"]) else 1),
+                            room=opt(o["room"]))
+                    for o in open_ed.to_dict("records") if not pd.isna(o["width"]) and not pd.isna(o["height"])]
+        partitions = [Partition(length=float(p["length"]), height=num(p["height"]),
+                                material=inv(PART_LABELS).get(p["material"], "gkl"),
+                                room=opt(p["room"]))
+                      for p in part_ed.to_dict("records") if not pd.isna(p["length"])]
+        extras = [ExtraWork(rate_code=str(e["rate_code"]), quantity=float(e["quantity"]),
+                            reason="" if pd.isna(e["reason"]) else str(e["reason"]))
+                  for e in extra_ed.to_dict("records") if not pd.isna(e["rate_code"]) and not pd.isna(e["quantity"])]
+        spec = ObjectSpec(object_name=name, object_type=spec.object_type, ceiling_height=h, rooms=rooms,
+                          openings=openings, partitions=partitions, extra_works=extras, assumptions=spec.assumptions)
+        ss.spec_current = spec
+
+# ---------------------------------------------------------------- 3. смета
+qty_df = est = None
+if spec is not None:
+    qty_df, est, warns = calculate(spec, rates, params)
+
+with tab_est:
+    if spec is None:
+        st.info("Нет данных для расчёта.")
+    elif qty_df.empty:
+        st.warning("Ведомость пуста: задайте помещения и отделку на вкладке «2. Объект».")
+    else:
+        m1, m2, m3, m4 = st.columns(4)
+        floor = sum(qty_df[qty_df.rate_code.isin(["FLR-04", "FLR-05", "FLR-06", "FLR-07"])].quantity)
+        m1.metric("ВСЕГО по смете", money(est.total))
+        m2.metric("Позиций в смете", len(est.lines))
+        m3.metric("Помещений", len(spec.rooms))
+        m4.metric("Стоимость за м² пола", money(est.total / floor) if floor else "—")
+        for w in warns:
+            st.warning(w)
+
+        st.subheader("Ведомость объёмов работ")
+        st.dataframe(qty_df.rename(columns={"room": "Помещение", "rate_code": "Код", "name": "Наименование",
+                                            "unit": "Ед.", "quantity": "Кол-во", "formula": "Как посчитано",
+                                            "source": "Источник"}),
+                     hide_index=True, use_container_width=True)
+        st.subheader("Предварительная смета")
+        st.dataframe(est.lines, hide_index=True, use_container_width=True,
+                     column_config={c: st.column_config.NumberColumn(format="%d") for c in
+                                    ["Работы, ₸", "Материалы, ₸", "Итого, ₸"]})
+        by_sec = est.lines.groupby("Раздел")["Итого, ₸"].sum().sort_values(ascending=False)
+        c1, c2 = st.columns([1, 1])
+        with c1:
+            st.table(pd.DataFrame([(k, money(v)) for k, v in est.summary], columns=["Статья", "Сумма"]))
+        with c2:
+            st.bar_chart(by_sec, horizontal=True)
+        expl = ss.review.explanation if ss.review else ""
+        d1, d2 = st.columns(2)
+        d1.download_button("⬇️ Excel (смета, ведомость, источники цен)", to_excel(spec.object_name, qty_df, est, rates),
+                           file_name="Смета.xlsx", use_container_width=True,
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        d2.download_button("⬇️ PDF", to_pdf(spec.object_name, est, expl), file_name="Смета.pdf",
+                           mime="application/pdf", use_container_width=True)
+
+# ---------------------------------------------------------------- 4. ИИ-проверка
+with tab_ai:
+    if spec is None or qty_df is None or qty_df.empty:
+        st.info("Сначала получите ведомость.")
+    else:
+        if st.button("🔍 Проверить смету с ИИ", type="primary"):
+            try:
+                with st.spinner("ИИ проверяет ведомость…"):
+                    ss.review = review(rates, spec, qty_df.to_dict("records"), est.summary)
+            except AIUnavailable as e:
+                st.error(str(e))
+        rv = ss.review
+        if rv:
+            st.subheader("Объяснение итога")
+            st.write(rv.explanation)
+            st.subheader("Замечания")
+            icon = {"error": "🔴", "warning": "🟠", "info": "🔵"}
+            for i in rv.issues:
+                st.markdown(f"{icon[i.severity]} **{i.message}**  \n↳ {i.suggestion}")
+            if rv.suggested_items:
+                st.subheader("Предлагаемые позиции")
+                picked = []
+                for k, s in enumerate(rv.suggested_items):
+                    nm = rates.loc[s.rate_code, "name"] if s.rate_code in rates.index else s.rate_code
+                    un = rates.loc[s.rate_code, "unit"] if s.rate_code in rates.index else ""
+                    if st.checkbox(f"{s.rate_code} — {nm}: {s.quantity:g} {un}. {s.reason}", key=f"sug{k}"):
+                        picked.append(s)
+                if st.button("Добавить выбранные в смету", disabled=not picked):
+                    new = spec.model_copy(deep=True)
+                    new.extra_works += [ExtraWork(rate_code=s.rate_code, quantity=s.quantity,
+                                                  reason=f"по рекомендации ИИ: {s.reason}") for s in picked]
+                    set_spec(new)
+                    st.rerun()
+            if rv.questions:
+                st.subheader("Уточняющие вопросы")
+                for q in rv.questions:
+                    st.markdown(f"- {q}")
+                ans = st.text_area("Ваши ответы (в свободной форме)", key="answers")
+                if st.button("Пересчитать с учётом ответов", disabled=not ans.strip()):
+                    try:
+                        with st.spinner("ИИ обновляет данные объекта…"):
+                            new = refine_spec(rates, spec, rv.questions, ans)
+                        set_spec(new)
+                        st.success("Данные обновлены — смотрите вкладки 2 и 3.")
+                        st.rerun()
+                    except AIUnavailable as e:
+                        st.error(str(e))

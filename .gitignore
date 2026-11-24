@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.streamlit/secrets.toml
+.pytest_cache/
+.claude/
+синтетический_опрос/
+docs/*.docx
+docs/*.pdf
