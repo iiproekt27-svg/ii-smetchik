@@ -222,6 +222,55 @@ def test_groq_takes_over_when_gemini_busy(monkeypatch):
     assert ai.last_model == ai.GROQ_MODEL
 
 
+def test_opencode_takes_over_when_others_busy(monkeypatch):
+    """Gemini и Groq заняты -> запрос уходит в OpenCode (/chat/completions), JSON в ```-обёртке разбирается."""
+    import httpx
+    from types import SimpleNamespace
+    from core import ai
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("GROQ_API_KEY", "y")
+    monkeypatch.setenv("OPENCODE_API_KEY", "z")
+    monkeypatch.delenv("AI_PROVIDERS", raising=False)
+
+    def busy(*a, **kw):
+        raise ai.ProviderBusy("занят")
+
+    calls = []
+
+    def post(url, json, headers, timeout):
+        calls.append((url, json, headers))
+        content = "```json\n" + sample_spec().model_dump_json() + "\n```"
+        return SimpleNamespace(status_code=200, text="", json=lambda: {
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}]})
+
+    monkeypatch.setattr(ai, "_gemini_parse", busy)
+    monkeypatch.setattr(ai, "_groq_parse", busy)
+    monkeypatch.setattr(httpx, "post", post)
+    out = ai.extract_spec(RATES, "квартира 2 комнаты")
+    assert out.rooms[0].name == "Комната"
+    url, payload, headers = calls[0]
+    assert url == ai.OPENCODE_BASE_URL + "/chat/completions"
+    assert headers["Authorization"] == "Bearer z"
+    assert payload["model"] == ai.OPENCODE_MODEL and payload["response_format"] == {"type": "json_object"}
+    assert "FLR-04" in payload["messages"][0]["content"] and "JSON-схема" in payload["messages"][0]["content"]
+    assert ai.last_model == ai.OPENCODE_MODEL
+
+
+def test_opencode_bad_key_and_files(monkeypatch):
+    import httpx
+    from types import SimpleNamespace
+    from core import ai
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "z")
+    monkeypatch.setenv("AI_PROVIDERS", "opencode")
+    with pytest.raises(ai.AIUnavailable, match="PDF"):
+        ai.extract_spec(RATES, "квартира", [("plan.pdf", b"%PDF-1.4")])
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: SimpleNamespace(status_code=401, text="unauthorized"))
+    with pytest.raises(ai.AIUnavailable, match="OPENCODE_API_KEY"):
+        ai.extract_spec(RATES, "квартира")
+
+
 def test_groq_skips_pdf(monkeypatch):
     from core import ai
 

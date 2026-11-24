@@ -23,7 +23,7 @@
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env      # впишите GEMINI_API_KEY и/или GROQ_API_KEY
+copy .env.example .env      # впишите GEMINI_API_KEY, GROQ_API_KEY и/или OPENCODE_API_KEY
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
@@ -53,7 +53,11 @@ copy .env.example .env      # впишите GEMINI_API_KEY и/или GROQ_API_K
   на запасные модели `GEMINI_FALLBACK_MODELS` (по умолчанию 3.7 → 3.6 → 3.5 Flash → 3.5 Flash-Lite).
 * Запасной провайдер — Groq (`GROQ_API_KEY`, бесплатный тариф): если все модели Gemini заняты, запрос уходит
   в `openai/gpt-oss-120b` (ответ за 4–10 с, JSON по той же схеме). Картинки сначала «переписывает» в текст
-  vision-модель `qwen/qwen3.8-27b`; PDF Groq не читает. Порядок задаётся `AI_PROVIDERS` (по умолчанию `gemini,groq`).
+  vision-модель `qwen/qwen3.8-27b`; PDF Groq не читает.
+* Третий провайдер — [OpenCode Zen](https://opencode.ai/docs/zen) (`OPENCODE_API_KEY`, оплата по факту запросов):
+  OpenAI-совместимый `/chat/completions`, модель `deepseek-v4.1-flash` (меняется `OPENCODE_MODEL`). Работает только
+  с текстом: описанием объекта, геометрией DXF, проверкой сметы и уточнениями. PDF и картинки остаются Gemini и Groq.
+  Порядок провайдеров задаётся `AI_PROVIDERS` (по умолчанию `gemini,groq,opencode`).
 * Защита от двойного счёта: если ИИ предлагает позицию, которая уже посчитана по формулам, она отбрасывается
   с предупреждением. Ответ приходит как JSON по схеме из Pydantic-моделей
   (`response_json_schema`) и проверяется Pydantic. Справочник расценок лежит в системной инструкции.
@@ -98,4 +102,16 @@ copy .env.example .env      # впишите GEMINI_API_KEY и/или GROQ_API_K
 
 ## Деплой (Hugging Face Spaces)
 
-Создайте Space типа *Streamlit* и загрузите репозиторий. В *Settings → Secrets* добавьте `GEMINI_API_KEY` и `GROQ_API_KEY`.
+Создайте Space типа *Streamlit* и загрузите репозиторий. В *Settings → Secrets* добавьте `GEMINI_API_KEY`, `GROQ_API_KEY`
+и при необходимости `OPENCODE_API_KEY`.
+
+## Деплой (Streamlit Community Cloud)
+
+Сайт: https://ii-smetchik.streamlit.app, код берётся из ветки `main` этого репозитория и обновляется после каждого
+`git push`. Ключи хранятся в настройках приложения (*Settings → Secrets*) в формате TOML:
+
+```toml
+GEMINI_API_KEY = "..."
+GROQ_API_KEY = "..."
+OPENCODE_API_KEY = "..."
+```

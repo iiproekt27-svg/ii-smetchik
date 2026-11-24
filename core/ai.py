@@ -1,4 +1,4 @@
-"""ИИ-часть сметчика: Google Gemini (основной) и Groq (запасной, если Gemini перегружен).
+"""ИИ-часть сметчика: Google Gemini (основной), Groq и OpenCode Zen (запасные, если Gemini перегружен).
 
 1. extract_spec  — читает описание / PDF / скан чертежа (+ геометрию из DXF) и
                    возвращает структурированное ObjectSpec (размеры, отделка, проёмы).
@@ -107,10 +107,14 @@ def _groq_key() -> Optional[str]:
     return os.getenv("GROQ_API_KEY")
 
 
+def _opencode_key() -> Optional[str]:
+    return os.getenv("OPENCODE_API_KEY")
+
+
 def providers() -> List[str]:
-    """Провайдеры с ключами, в порядке AI_PROVIDERS (по умолчанию сначала Gemini, затем Groq)."""
-    have = {"gemini": bool(_api_key()), "groq": bool(_groq_key())}
-    order = [p.strip().lower() for p in os.getenv("AI_PROVIDERS", "gemini,groq").split(",")]
+    """Провайдеры с ключами, в порядке AI_PROVIDERS (по умолчанию Gemini, затем Groq, затем OpenCode)."""
+    have = {"gemini": bool(_api_key()), "groq": bool(_groq_key()), "opencode": bool(_opencode_key())}
+    order = [p.strip().lower() for p in os.getenv("AI_PROVIDERS", "gemini,groq,opencode").split(",")]
     return [p for p in order if have.get(p)]
 
 
@@ -139,7 +143,7 @@ def _generate(client, contents, config):
     global last_model
     chain = [MODEL] + FALLBACK_MODELS
     # Без запасного провайдера — второй проход после паузы: перегрузки у Gemini обычно короткие.
-    models = chain + chain if "groq" not in providers() else chain
+    models = chain + chain if len(providers()) < 2 else chain
     for i, model in enumerate(models):
         if i == len(chain):
             print(f"[ИИ] все модели заняты, жду {PAUSE_S} с и пробую снова", file=sys.stderr)
@@ -162,12 +166,15 @@ def _parse(system: str, contents: list, model_cls):
     """Структурированный ответ по Pydantic-схеме: провайдеры по очереди, при перегрузке — следующий."""
     order = providers()
     if not order:
-        raise AIUnavailable("Не задан ключ ИИ: впишите GEMINI_API_KEY или GROQ_API_KEY в файл .env")
+        raise AIUnavailable("Не задан ключ ИИ: впишите GEMINI_API_KEY, GROQ_API_KEY или OPENCODE_API_KEY "
+                            "в файл .env")
     errors_seen = []
     for prov in order:
         try:
             if prov == "gemini":
                 return _gemini_parse(system, contents, model_cls)
+            if prov == "opencode":
+                return _opencode_parse(system, contents, model_cls)
             return _groq_parse(system, contents, model_cls)
         except ProviderBusy as e:
             print(f"[ИИ] {prov} недоступен: {e}", file=sys.stderr)
@@ -240,6 +247,59 @@ def _groq_parse(system: str, contents: list, model_cls):
         raise ProviderBusy("Groq вернул данные не по схеме") from e
 
 
+# ---------------------------------------------------------------- OpenCode Zen (запасной провайдер)
+OPENCODE_BASE_URL = os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/zen/v1").rstrip("/")
+OPENCODE_MODEL = os.getenv("OPENCODE_MODEL", "deepseek-v4.1-flash")
+OPENCODE_MAX_OUT = int(os.getenv("OPENCODE_MAX_OUT", "16000"))
+
+
+def _opencode_post(payload: dict) -> dict:
+    import httpx
+    try:
+        r = httpx.post(f"{OPENCODE_BASE_URL}/chat/completions", json=payload, timeout=180,
+                       headers={"Authorization": f"Bearer {_opencode_key()}"})
+    except httpx.HTTPError as e:
+        raise ProviderBusy("Нет ответа от OpenCode — проверьте подключение к интернету") from e
+    if r.status_code in (401, 403):
+        raise ProviderBusy("Неверный ключ OPENCODE_API_KEY")
+    if r.status_code == 402:
+        raise ProviderBusy("На счёте OpenCode нет средств — пополните баланс в консоли OpenCode")
+    if r.status_code >= 400:
+        print(f"[ИИ] opencode: {r.status_code} {r.text[:300]}", file=sys.stderr)
+        raise ProviderBusy(f"OpenCode: {_code_ru(r.status_code)}")
+    return r.json()
+
+
+def _json_text(text: str) -> str:
+    """Модели иногда оборачивают JSON в ```json ... ``` или добавляют пояснения вокруг."""
+    start, end = text.find("{"), text.rfind("}")
+    return text[start:end + 1] if start != -1 and end > start else text
+
+
+def _opencode_parse(system: str, contents: list, model_cls):
+    """OpenCode Zen (OpenAI-совместимый /chat/completions): только текст, JSON по схеме из промпта."""
+    global last_model
+    if any(not isinstance(c, str) for c in contents):
+        raise ProviderBusy("OpenCode не читает PDF и картинки — для файлов нужен Gemini или Groq")
+    schema = json.dumps(model_cls.model_json_schema(), ensure_ascii=False)
+    payload = {"model": OPENCODE_MODEL, "temperature": 0.2, "max_tokens": OPENCODE_MAX_OUT,
+               "response_format": {"type": "json_object"},
+               "messages": [{"role": "system", "content": system + "\n\nJSON-схема ответа:\n" + schema},
+                            {"role": "user", "content": "\n\n".join(contents)}]}
+    data = _opencode_post(payload)
+    choice = data["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise AIUnavailable("Ответ модели оборван — упростите входные данные")
+    text = choice["message"].get("content") or ""
+    try:
+        out = model_cls.model_validate_json(_json_text(text))
+    except ValidationError as e:
+        print(f"[ИИ] opencode: ответ не по схеме: {e.errors()[:3]} | {text[:300]}", file=sys.stderr)
+        raise ProviderBusy("OpenCode вернул данные не по схеме") from e
+    last_model = OPENCODE_MODEL
+    return out
+
+
 # ---------------------------------------------------------------- Gemini (основной провайдер)
 def _gemini_parse(system: str, contents: list, model_cls):
     """Вызов Gemini со структурированным JSON-ответом по Pydantic-схеме."""
@@ -253,8 +313,8 @@ def _gemini_parse(system: str, contents: list, model_cls):
         # данные простые: низкий уровень «размышлений» заметно ускоряет ответ
         thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         # без повторов внутри SDK и с таймаутом: при перегрузке сразу переключаемся на запасную модель
-        # с запасным Groq долго ждать Gemini незачем: 90 с, иначе GEMINI_TIMEOUT_S (240 с)
-        http_options=types.HttpOptions(timeout=min(TIMEOUT_MS, 90_000) if "groq" in providers() else TIMEOUT_MS,
+        # с запасным провайдером долго ждать Gemini незачем: 90 с, иначе GEMINI_TIMEOUT_S (240 с)
+        http_options=types.HttpOptions(timeout=min(TIMEOUT_MS, 90_000) if len(providers()) > 1 else TIMEOUT_MS,
                                        retry_options=types.HttpRetryOptions(attempts=1)),
     )
     try:

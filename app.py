@@ -97,15 +97,16 @@ with st.sidebar:
     st.divider()
     if ai_available():
         order = ai.providers()
-        names = {"gemini": "Gemini", "groq": "Groq"}
+        names = {"gemini": "Gemini", "groq": "Groq", "opencode": "OpenCode"}
         text = f"ИИ подключён: основной — {names[order[0]]}"
         if len(order) > 1:
-            text += ", запасной — " + ", ".join(names[p] for p in order[1:])
+            text += ", запасные — " + ", ".join(names[p] for p in order[1:])
         st.success(text)
         st.caption("Модели: " + "; ".join({"gemini": f"Gemini — {ai.MODEL} и запасные",
-                                           "groq": f"Groq — {ai.GROQ_MODEL}"}[p] for p in order))
+                                           "groq": f"Groq — {ai.GROQ_MODEL}",
+                                           "opencode": f"OpenCode — {ai.OPENCODE_MODEL}"}[p] for p in order))
     else:
-        st.warning("ИИ не подключён: впишите GEMINI_API_KEY и/или GROQ_API_KEY в файл .env. "
+        st.warning("ИИ не подключён: впишите GEMINI_API_KEY, GROQ_API_KEY или OPENCODE_API_KEY в файл .env. "
                    "Без ключа работают DXF и ручной ввод.")
     with st.expander("Справочник расценок"):
         st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
