@@ -145,6 +145,8 @@ def test_ai_request_shape(monkeypatch):
             finish_reason=types.FinishReason.STOP)])
 
     fake = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("AI_PROVIDERS", "gemini")
     monkeypatch.setattr(ai, "_client", lambda: fake)
     out = ai.extract_spec(RATES, "квартира", [("plan.pdf", b"%PDF-1.4 test")])
     assert isinstance(out, ObjectSpec) and out.rooms[0].name == "Комната"
@@ -179,6 +181,8 @@ def test_ai_fallback_on_overload(monkeypatch):
             content=types.Content(role="model", parts=[types.Part(text=spec_json)]),
             finish_reason=types.FinishReason.STOP)])
 
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("AI_PROVIDERS", "gemini")
     monkeypatch.setattr(ai, "_client", lambda: SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
     ai.extract_spec(RATES, "квартира")
     assert tried == [ai.MODEL, ai.FALLBACK_MODELS[0]]
@@ -202,7 +206,7 @@ def test_groq_takes_over_when_gemini_busy(monkeypatch):
 
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv("GROQ_API_KEY", "y")
-    monkeypatch.delenv("AI_PROVIDERS", raising=False)
+    monkeypatch.setenv("AI_PROVIDERS", "gemini,groq")
     monkeypatch.setattr(ai, "GROQ_VISION_MODEL", "vision")
 
     def busy(*a, **kw):
@@ -222,8 +226,8 @@ def test_groq_takes_over_when_gemini_busy(monkeypatch):
     assert ai.last_model == ai.GROQ_MODEL
 
 
-def test_opencode_takes_over_when_others_busy(monkeypatch):
-    """Gemini и Groq заняты -> запрос уходит в OpenCode (/chat/completions), JSON в ```-обёртке разбирается."""
+def test_opencode_is_first_by_default(monkeypatch):
+    """По умолчанию первым идёт OpenCode (/chat/completions); JSON в ```-обёртке разбирается."""
     import httpx
     from types import SimpleNamespace
     from core import ai
@@ -232,9 +236,10 @@ def test_opencode_takes_over_when_others_busy(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "y")
     monkeypatch.setenv("OPENCODE_API_KEY", "z")
     monkeypatch.delenv("AI_PROVIDERS", raising=False)
+    assert ai.providers() == ["opencode", "groq", "gemini"]
 
     def busy(*a, **kw):
-        raise ai.ProviderBusy("занят")
+        raise AssertionError("до Groq и Gemini дело дойти не должно")
 
     calls = []
 
@@ -269,6 +274,33 @@ def test_opencode_bad_key_and_files(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **kw: SimpleNamespace(status_code=401, text="unauthorized"))
     with pytest.raises(ai.AIUnavailable, match="OPENCODE_API_KEY"):
         ai.extract_spec(RATES, "квартира")
+
+
+def test_opencode_busy_falls_back_to_groq_then_gemini(monkeypatch):
+    """OpenCode в лимите -> Groq в лимите -> отвечает Gemini."""
+    from core import ai
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("GROQ_API_KEY", "y")
+    monkeypatch.setenv("OPENCODE_API_KEY", "z")
+    monkeypatch.delenv("AI_PROVIDERS", raising=False)
+    order = []
+
+    def busy(name):
+        def f(*a, **kw):
+            order.append(name)
+            raise ai.ProviderBusy(f"{name}: исчерпан лимит запросов (код 429)")
+        return f
+
+    def gemini(*a, **kw):
+        order.append("gemini")
+        return sample_spec()
+
+    monkeypatch.setattr(ai, "_opencode_parse", busy("opencode"))
+    monkeypatch.setattr(ai, "_groq_parse", busy("groq"))
+    monkeypatch.setattr(ai, "_gemini_parse", gemini)
+    assert ai.extract_spec(RATES, "квартира").rooms[0].name == "Комната"
+    assert order == ["opencode", "groq", "gemini"]
 
 
 def test_groq_skips_pdf(monkeypatch):

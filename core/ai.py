@@ -1,4 +1,4 @@
-"""ИИ-часть сметчика: Google Gemini (основной), Groq и OpenCode Zen (запасные, если Gemini перегружен).
+"""ИИ-часть сметчика: OpenCode Zen (основной), затем Groq и Google Gemini, если предыдущий не ответил.
 
 1. extract_spec  — читает описание / PDF / скан чертежа (+ геометрию из DXF) и
                    возвращает структурированное ObjectSpec (размеры, отделка, проёмы).
@@ -112,9 +112,9 @@ def _opencode_key() -> Optional[str]:
 
 
 def providers() -> List[str]:
-    """Провайдеры с ключами, в порядке AI_PROVIDERS (по умолчанию Gemini, затем Groq, затем OpenCode)."""
+    """Провайдеры с ключами, в порядке AI_PROVIDERS (по умолчанию OpenCode, затем Groq, затем Gemini)."""
     have = {"gemini": bool(_api_key()), "groq": bool(_groq_key()), "opencode": bool(_opencode_key())}
-    order = [p.strip().lower() for p in os.getenv("AI_PROVIDERS", "gemini,groq,opencode").split(",")]
+    order = [p.strip().lower() for p in os.getenv("AI_PROVIDERS", "opencode,groq,gemini").split(",")]
     return [p for p in order if have.get(p)]
 
 
@@ -182,7 +182,7 @@ def _parse(system: str, contents: list, model_cls):
     raise AIUnavailable(" / ".join(errors_seen))
 
 
-# ---------------------------------------------------------------- Groq (запасной провайдер)
+# ---------------------------------------------------------------- Groq (второй по очереди)
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b")
 GROQ_MAX_OUT = int(os.getenv("GROQ_MAX_OUT", "4000"))
@@ -247,7 +247,7 @@ def _groq_parse(system: str, contents: list, model_cls):
         raise ProviderBusy("Groq вернул данные не по схеме") from e
 
 
-# ---------------------------------------------------------------- OpenCode Zen (запасной провайдер)
+# ---------------------------------------------------------------- OpenCode Zen (первый по очереди)
 OPENCODE_BASE_URL = os.getenv("OPENCODE_BASE_URL", "https://opencode.ai/zen/v1").rstrip("/")
 OPENCODE_MODEL = os.getenv("OPENCODE_MODEL", "deepseek-v4.1-flash")
 OPENCODE_MAX_OUT = int(os.getenv("OPENCODE_MAX_OUT", "16000"))
@@ -280,7 +280,7 @@ def _opencode_parse(system: str, contents: list, model_cls):
     """OpenCode Zen (OpenAI-совместимый /chat/completions): только текст, JSON по схеме из промпта."""
     global last_model
     if any(not isinstance(c, str) for c in contents):
-        raise ProviderBusy("OpenCode не читает PDF и картинки — для файлов нужен Gemini или Groq")
+        raise ProviderBusy("OpenCode не читает PDF и картинки — файл передан Groq / Gemini")
     schema = json.dumps(model_cls.model_json_schema(), ensure_ascii=False)
     payload = {"model": OPENCODE_MODEL, "temperature": 0.2, "max_tokens": OPENCODE_MAX_OUT,
                "response_format": {"type": "json_object"},
@@ -300,7 +300,7 @@ def _opencode_parse(system: str, contents: list, model_cls):
     return out
 
 
-# ---------------------------------------------------------------- Gemini (основной провайдер)
+# ---------------------------------------------------------------- Gemini (третий по очереди, читает PDF)
 def _gemini_parse(system: str, contents: list, model_cls):
     """Вызов Gemini со структурированным JSON-ответом по Pydantic-схеме."""
     client = _client()
