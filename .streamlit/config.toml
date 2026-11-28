@@ -5,3 +5,12 @@ showErrorDetails = false
 
 [browser]
 gatherUsageStats = false
+
+[server]
+# Отдаёт файлы из папки static/ (фон страницы)
+enableStaticServing = true
+
+[theme]
+# Стеклянное оформление рассчитано на тёмную тему
+base = "dark"
+primaryColor = "#7ddc5a"

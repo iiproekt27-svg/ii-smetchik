@@ -16,6 +16,8 @@ from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, revi
 from core.dxf_reader import read_dxf
 from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
+from core.glass_tabs import glass_tabs
+from core.glass_theme import glass_theme
 from core.rates import RU_HEADERS
 from core.ru_ui import russify
 from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
@@ -25,6 +27,8 @@ st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="w
                    menu_items={"About": "ИИ-сметчик — ведомость объёмов работ и предварительная смета "
                                         "по описанию объекта или чертежу. Команда Ctrl+C Ctrl+V, РПЗС 25-7."})
 russify()
+glass_theme()
+glass_tabs()
 
 EXAMPLE = ("Двухкомнатная квартира в новостройке, черновая отделка, высота потолков 2,8 м. "
            "Гостиная 5×4 м, спальня 4×3,5 м, кухня 3,5×3 м, коридор 3×1,6 м, совмещённый санузел 2,5×2 м. "
@@ -115,8 +119,10 @@ st.title("📐 ИИ-сметчик")
 st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
            "Каждая строка показывает, откуда взялось число.")
 
-tab_in, tab_obj, tab_est, tab_ai = st.tabs(["1. Исходные данные", "2. Объект", "3. Ведомость и смета",
-                                            "4. ИИ-проверка"])
+tab_in, tab_obj, tab_est, tab_ai = st.tabs([":material/upload_file: 1. Исходные данные",
+                                            ":material/home_work: 2. Объект",
+                                            ":material/receipt_long: 3. Ведомость и смета",
+                                            ":material/fact_check: 4. ИИ-проверка"])
 
 # ---------------------------------------------------------------- 1. ввод
 with tab_in:
