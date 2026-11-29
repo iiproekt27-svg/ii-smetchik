@@ -163,8 +163,7 @@ with tab_in:
             merged.assumptions += s.assumptions
         return merged
 
-    b1, b2 = st.columns(2)
-    if b1.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
+    if st.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
         try:
             dxf = dxf_specs()
             others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
@@ -180,17 +179,6 @@ with tab_in:
             st.error(str(e))
         except Exception as e:  # noqa: BLE001
             st.error(f"Ошибка чтения: {e}")
-    if b2.button("📏 Только DXF, без ИИ", use_container_width=True):
-        try:
-            dxf = dxf_specs()
-            if dxf is None:
-                st.error("Загрузите DXF или отметьте пример чертежа")
-            else:
-                set_spec(dxf)
-                st.success(f"Из DXF: помещений {len(dxf.rooms)}, проёмов {len(dxf.openings)}. "
-                           "Отделку задайте на вкладке «2. Объект».")
-        except Exception as e:  # noqa: BLE001
-            st.error(f"Не удалось прочитать DXF: {e}")
     if st.button("Начать с пустого объекта (ручной ввод)"):
         set_spec(ObjectSpec(ceiling_height=ceiling))
 
