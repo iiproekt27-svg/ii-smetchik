@@ -15,6 +15,7 @@ def test_app_roundtrip():
     at.session_state["spec"] = spec
     at.session_state["ver"] = 1
     at.session_state["auth_user"] = "teacher"
+    at.session_state["page"] = "estimator"
     at.run()
     assert not at.exception
     rebuilt = at.session_state["spec_current"]
@@ -38,4 +39,29 @@ def test_login_gate(monkeypatch):
     at.text_input[1].input("secret-1")
     at.button[0].click().run()
     assert at.session_state["auth_user"] == "ivan"
-    assert at.sidebar.number_input and any(b.label == "Выйти" for b in at.button)
+    # после входа — главный экран с верхним меню
+    assert at.session_state["page"] == "home"
+    labels = {b.label for b in at.button}
+    assert {"ИИ-сметчик", "Параметры", "3D модель", "Выйти", "Начать расчёт"} <= labels
+
+
+def test_navigation_keeps_params_and_edits():
+    at = AppTest.from_file(APP, default_timeout=60)
+    spec = sample_spec()
+    at.session_state["auth_user"] = "teacher"
+    at.run()
+    assert not at.exception and at.session_state["page"] == "home"
+    at.button(key="go_start").click().run()
+    assert at.session_state["page"] == "estimator"
+    at.button(key="nav_params").click().run()
+    assert not at.exception and at.session_state["page"] == "params"
+    at.number_input(key="p_overhead").set_value(20.0).run()
+    at.session_state["spec"] = spec
+    at.button(key="nav_3d").click().run()
+    assert not at.exception and at.session_state["page"] == "3d"
+    at.button(key="nav_estimator").click().run()
+    assert not at.exception
+    assert at.session_state["p_overhead"] == 20.0  # значение не сбросилось, пока страницы не было
+    from core.estimate import EstimateParams
+    _, est, _ = calculate(spec, load_rates(), EstimateParams(overhead_pct=20.0))
+    assert any(f"{est.total:,.0f}".replace(",", " ") in m.value for m in at.metric)
