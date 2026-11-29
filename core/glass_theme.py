@@ -1,13 +1,14 @@
 """Фон-интерьер и полупрозрачные «стеклянные» элементы. Меняются только цвета и формы, не расположение."""
 import streamlit as st
 
-# Фото берётся из static/background.jpg (server.enableStaticServing). Пока файла нет, виден градиент заката.
+# Фото берётся из static/background.jpg (server.enableStaticServing). Пока файла нет, виден градиент.
+# Фото светлое, поэтому стёкла тёмные — иначе белый текст не читается. ?v= меняется вместе с фото (кэш браузера).
 _CSS = """
 <style>
 .stApp {
   background:
-    linear-gradient(180deg, rgba(18, 15, 14, .38), rgba(18, 15, 14, .55)),
-    url("app/static/background.jpg") center / cover no-repeat,
+    linear-gradient(180deg, rgba(18, 15, 14, .52), rgba(18, 15, 14, .36) 45%, rgba(18, 15, 14, .44)),
+    url("app/static/background.jpg?v=2") center / cover no-repeat,
     linear-gradient(180deg, #46526b 0%, #8a7a7c 32%, #c4957a 52%, #5d4a45 68%, #231c1a 100%);
 }
 [data-testid="stHeader"] { background: transparent; }
@@ -23,16 +24,20 @@ _CSS = """
   content: "";
   position: absolute;
   z-index: -1;
-  background: linear-gradient(160deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .06));
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  background: linear-gradient(160deg, rgba(20, 18, 18, .16), rgba(20, 18, 18, .08));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
 }
+/* панели прозрачные, поэтому читаемость держится на тени под текстом */
+[data-testid="stTabs"] [role="tabpanel"],
+[data-testid="stSidebar"] { text-shadow: 0 1px 3px rgba(0, 0, 0, .9), 0 0 10px rgba(0, 0, 0, .55); }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #fff; opacity: .95; }
 [data-testid="stTabs"] [role="tabpanel"]::before {
   inset: 4px -12px -14px;
   border: 1px solid rgba(255, 255, 255, .22);
   border-radius: 26px;
 }
-[data-testid="stSidebar"] { background: rgba(25, 21, 20, .45); isolation: isolate; }
+[data-testid="stSidebar"] { background: rgba(25, 21, 20, .12); isolation: isolate; }
 [data-testid="stSidebar"]::before { inset: 0; border-right: 1px solid rgba(255, 255, 255, .18); }
 
 /* кнопки: прозрачные «таблетки», главная — тёмная, как в образце */
