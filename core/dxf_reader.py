@@ -28,6 +28,10 @@ UNIT_SCALE = {1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01, 6: 1.0}
 UNIT_NAMES = {1: "дюймы", 2: "футы", 4: "миллиметры", 5: "сантиметры", 6: "метры"}
 
 Pt = Tuple[float, float]
+# В DXF до R2007 символы вне кодовой страницы чертежа записываются как \U+0417 — переводим обратно в буквы
+UNICODE_ESC = re.compile(r"\\U\+([0-9A-Fa-f]{4})")
+# Площадь в конце подписи («Гостиная 21,84 м2», «Кухня 12 м²») отрезаем, номер комнаты («Спальня 2») — оставляем
+AREA_SUFFIX = re.compile(r"\s*(\d+[.,]\d+\s*(м2|м²|m2)?|\d+\s*(м2|м²|m2))\s*$", re.I)
 
 
 def _area(pts: List[Pt]) -> float:
@@ -92,6 +96,7 @@ def read_dxf(path, ceiling_height: float = 2.7, door_height: float = 2.1, window
     for t in msp.query("TEXT MTEXT"):
         txt = t.plain_text() if t.dxftype() == "MTEXT" else t.dxf.text
         ins = t.dxf.insert
+        txt = UNICODE_ESC.sub(lambda m: chr(int(m.group(1), 16)), txt)
         texts.append(((ins.x, ins.y), txt.strip()))
 
     rooms: List[Room] = []
@@ -102,7 +107,7 @@ def read_dxf(path, ceiling_height: float = 2.7, door_height: float = 2.1, window
         if a < 1.0:
             continue
         label = next((txt for p, txt in texts if _inside(p, pts) and txt), f"Помещение {i}")
-        name = re.sub(r"\s*\d+[.,]?\d*\s*(м2|м²|m2)?\s*$", "", label).strip() or f"Помещение {i}"
+        name = AREA_SUFFIX.sub("", label).strip() or f"Помещение {i}"
         if any(r.name == name for r in rooms):
             name = f"{name} {i}"
         rooms.append(Room(name=name, area=round(a, 2), perimeter=round(_perimeter(pm), 2),
