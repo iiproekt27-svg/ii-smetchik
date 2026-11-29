@@ -13,6 +13,7 @@ import streamlit as st
 from core import calculate, load_rates
 from core import ai
 from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, review
+from core.auth import require_login
 from core.dxf_reader import read_dxf
 from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
@@ -29,6 +30,7 @@ st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="w
 russify()
 glass_theme()
 glass_tabs()
+require_login()
 
 EXAMPLE = ("Двухкомнатная квартира в новостройке, черновая отделка, высота потолков 2,8 м. "
            "Гостиная 5×4 м, спальня 4×3,5 м, кухня 3,5×3 м, коридор 3×1,6 м, совмещённый санузел 2,5×2 м. "
