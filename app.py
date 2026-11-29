@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import io
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
 from core.glass_tabs import glass_tabs
 from core.glass_theme import glass_theme
+from core.home import home_page, top_nav
 from core.model3d import render_html, scene_data
 from core.rates import RU_HEADERS
 from core.ru_ui import russify
@@ -75,50 +77,143 @@ def set_spec(spec: ObjectSpec):
     ss.review = None
 
 
-# ---------------------------------------------------------------- боковая панель
-with st.sidebar:
-    st.header("⚙️ Параметры")
-    rates_file = st.file_uploader("Свои расценки (CSV/XLSX)", type=["csv", "xlsx"],
-                                  help="Колонки: Код, Раздел, Наименование, Ед., Цена работ, Цена материалов "
-                                       "(можно и латиницей: code, section, name, unit, price_work, price_material)")
-    try:
-        rates = load_rates(rates_file) if rates_file else load_rates()
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Не удалось прочитать расценки: {e}")
-        rates = load_rates()
-    if rates_file:
-        st.caption(f"В справочнике {len(rates)} расценок (ваша база)")
-    else:
-        n_est = int((rates["note"] == "оценка").sum())
-        n_part = int((rates["note"] == "частично оценка").sum())
-        st.caption(f"В справочнике {len(rates)} расценок: рыночные цены Казахстана на ноябрь 2026 "
-                   f"(прайсы подрядчиков Алматы и Kaspi), источник у каждой цены. "
-                   f"По оценке, без открытого источника: {n_est}; частично по оценке: {n_part}.")
-    ceiling = st.number_input("Высота потолков по умолчанию, м", 2.0, 6.0, 2.7, 0.05)
-    params = EstimateParams(
-        overhead_pct=st.number_input("Накладные, % от работ", 0.0, 50.0, 10.0, 1.0),
-        profit_pct=st.number_input("Сметная прибыль, % от работ", 0.0, 50.0, 8.0, 1.0),
-        contingency_pct=st.number_input("Непредвиденные, % от прямых", 0.0, 20.0, 3.0, 0.5),
-        vat_enabled=st.checkbox("Начислять НДС", True),
-        vat_pct=st.number_input("НДС, %", 0.0, 30.0, 16.0, 1.0),
-    )
-    st.divider()
-    if ai_available():
-        order = ai.providers()
-        names = {"gemini": "Gemini", "groq": "Groq", "opencode": "OpenCode"}
-        text = f"ИИ подключён: основной — {names[order[0]]}"
-        if len(order) > 1:
-            text += ", запасные — " + ", ".join(names[p] for p in order[1:])
-        st.success(text)
-        st.caption("Модели: " + "; ".join({"gemini": f"Gemini — {ai.MODEL} и запасные",
-                                           "groq": f"Groq — {ai.GROQ_MODEL}",
-                                           "opencode": f"OpenCode — {ai.OPENCODE_MODEL}"}[p] for p in order))
-    else:
-        st.warning("ИИ не подключён: впишите GEMINI_API_KEY, GROQ_API_KEY или OPENCODE_API_KEY в файл .env. "
-                   "Без ключа работают DXF и ручной ввод.")
-    with st.expander("Справочник расценок"):
-        st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
+# ---------------------------------------------------------------- страницы и параметры
+# Страница выбирается в верхнем меню. Значения параметров хранятся в session_state, поэтому не
+# сбрасываются, пока открыта другая страница (виджеты Streamlit забывают значение, если их не показать).
+PARAM_DEFAULTS = {"p_ceiling": 2.7, "p_overhead": 10.0, "p_profit": 8.0, "p_contingency": 3.0,
+                  "p_vat_on": True, "p_vat": 16.0}
+for k, v in PARAM_DEFAULTS.items():
+    ss[k] = ss.get(k, v)
+for k in ("desc", "use_sample", "answers"):
+    if k in ss:
+        ss[k] = ss[k]
+ss.setdefault("page", "home")
+ss.setdefault("rates_upload", None)
 
+
+def go(page: str):
+    """Переход по меню. Правки таблиц на вкладке «2. Объект» сохраняются в ss.spec, чтобы не потеряться."""
+    if ss.page == "estimator" and page != "estimator" and ss.get("spec_current") is not None:
+        ss.spec = ss.spec_current
+        ss.ver += 1
+    ss.page = page
+
+
+def logout():
+    ss.clear()
+
+
+def rates_changed():
+    f = ss.get("rates_file")
+    ss.rates_upload = (f.name, f.getvalue()) if f else None
+
+
+def get_rates():
+    if ss.rates_upload:
+        name, data = ss.rates_upload
+        buf = io.BytesIO(data)
+        buf.name = name
+        try:
+            return load_rates(buf), None
+        except Exception as e:  # noqa: BLE001
+            return load_rates(), f"Не удалось прочитать расценки: {e}"
+    return load_rates(), None
+
+
+rates, rates_error = get_rates()
+ceiling = ss.p_ceiling
+params = EstimateParams(overhead_pct=ss.p_overhead, profit_pct=ss.p_profit, contingency_pct=ss.p_contingency,
+                        vat_enabled=ss.p_vat_on, vat_pct=ss.p_vat)
+user = ss.get("auth_user") or "гость"
+
+if ss.page == "home":
+    home_page(user, len(rates), go, logout)
+    st.stop()
+
+top_nav(ss.page, user, go, logout)
+
+
+def show_3d(spec: ObjectSpec, qty_df, est, height: int = 620):
+    scene = scene_data(spec, qty_df, rates, est.rooms if est is not None else None)
+    if not scene["rooms"]:
+        st.warning("У помещений нет размеров или площади — строить нечего.")
+        return
+    st.caption("Модель строится по данным вкладки «2. Объект» и пересчитывается вместе со сметой. "
+               "Наведите курсор на пол, стену, потолок или проём — появятся размеры, площадь, отделка, "
+               "работы из ведомости и их стоимость. Размеры и площади точные, а взаимное расположение "
+               "помещений и место проёмов на стенах — условные: в исходных данных их нет.")
+    components.html(render_html(scene, height), height=height + 10)
+    if scene["skipped"]:
+        st.caption("Не показаны (нет размеров): " + ", ".join(scene["skipped"]))
+    free = [o for o in spec.openings if not o.room]
+    if free:
+        st.caption(f"Проёмов без привязки к помещению: {sum(o.count for o in free)} — на модели не показаны.")
+
+
+# ---------------------------------------------------------------- Параметры
+if ss.page == "params":
+    st.title("⚙️ Параметры")
+    st.caption("Начисления сметы, высота потолков и справочник цен. Значения сохраняются при переходе "
+               "между страницами.")
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.subheader("Начисления")
+        st.number_input("Накладные, % от работ", 0.0, 50.0, step=1.0, key="p_overhead")
+        st.number_input("Сметная прибыль, % от работ", 0.0, 50.0, step=1.0, key="p_profit")
+        st.number_input("Непредвиденные, % от прямых", 0.0, 20.0, step=0.5, key="p_contingency")
+        st.checkbox("Начислять НДС", key="p_vat_on")
+        st.number_input("НДС, %", 0.0, 30.0, step=1.0, key="p_vat")
+        st.number_input("Высота потолков по умолчанию, м", 2.0, 6.0, step=0.05, key="p_ceiling")
+    with c2:
+        st.subheader("Расценки")
+        st.file_uploader("Свои расценки (CSV/XLSX)", type=["csv", "xlsx"], key="rates_file", on_change=rates_changed,
+                         help="Колонки: Код, Раздел, Наименование, Ед., Цена работ, Цена материалов "
+                              "(можно и латиницей: code, section, name, unit, price_work, price_material)")
+        if rates_error:
+            st.error(rates_error)
+        if ss.rates_upload and not rates_error:
+            st.caption(f"В справочнике {len(rates)} расценок (ваша база: {ss.rates_upload[0]})")
+            if st.button("Вернуть стандартные расценки"):
+                ss.rates_upload = None
+                st.rerun()
+        else:
+            n_est = int((rates["note"] == "оценка").sum())
+            n_part = int((rates["note"] == "частично оценка").sum())
+            st.caption(f"В справочнике {len(rates)} расценок: рыночные цены Казахстана на ноябрь 2026 "
+                       f"(прайсы подрядчиков Алматы и Kaspi), источник у каждой цены. "
+                       f"По оценке, без открытого источника: {n_est}; частично по оценке: {n_part}.")
+        st.subheader("ИИ")
+        if ai_available():
+            order = ai.providers()
+            names = {"gemini": "Gemini", "groq": "Groq", "opencode": "OpenCode"}
+            text = f"ИИ подключён: основной — {names[order[0]]}"
+            if len(order) > 1:
+                text += ", запасные — " + ", ".join(names[p] for p in order[1:])
+            st.success(text)
+            st.caption("Модели: " + "; ".join({"gemini": f"Gemini — {ai.MODEL} и запасные",
+                                               "groq": f"Groq — {ai.GROQ_MODEL}",
+                                               "opencode": f"OpenCode — {ai.OPENCODE_MODEL}"}[p] for p in order))
+        else:
+            st.warning("ИИ не подключён: впишите GEMINI_API_KEY, GROQ_API_KEY или OPENCODE_API_KEY в файл .env. "
+                       "Без ключа работают DXF и ручной ввод.")
+    st.subheader("Справочник расценок")
+    st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
+    st.stop()
+
+# ---------------------------------------------------------------- 3D модель (отдельная страница)
+if ss.page == "3d":
+    st.title("🧊 3D модель")
+    spec3d = ss.spec
+    if spec3d is None or not spec3d.rooms:
+        st.info("Модели пока нет: сначала задайте объект в ИИ-сметчике (описание, чертёж или ручной ввод).")
+        st.button("Открыть ИИ-сметчик", type="primary", on_click=go, args=("estimator",))
+    else:
+        q3d, e3d, _ = calculate(spec3d, rates, params)
+        show_3d(spec3d, q3d, e3d, height=720)
+    st.stop()
+
+if rates_error:
+    st.error(rates_error)
 st.title("📐 ИИ-сметчик")
 st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
            "Каждая строка показывает, откуда взялось число.")
@@ -141,7 +236,7 @@ with tab_in:
         files = st.file_uploader("Чертёж: DXF (точная геометрия), PDF или скан/фото (PNG, JPG)",
                                  type=["dxf", "pdf", "png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
         sample = Path(__file__).parent / "samples" / "квартира_2к.dxf"
-        use_sample = sample.exists() and st.checkbox("Использовать пример чертежа квартира_2к.dxf")
+        use_sample = sample.exists() and st.checkbox("Использовать пример чертежа квартира_2к.dxf", key="use_sample")
 
     def dxf_specs():
         out = []
@@ -364,20 +459,7 @@ with tab_3d:
     if spec is None or not spec.rooms:
         st.info("Сначала задайте помещения на вкладке «2. Объект».")
     else:
-        scene = scene_data(spec, qty_df, rates, est.rooms if est is not None else None)
-        if not scene["rooms"]:
-            st.warning("У помещений нет размеров или площади — строить нечего.")
-        else:
-            st.caption("Модель строится по данным вкладки «2. Объект» и пересчитывается вместе со сметой. "
-                       "Наведите курсор на пол, стену, потолок или проём — появятся размеры, площадь, отделка, "
-                       "работы из ведомости и их стоимость. Размеры и площади точные, а взаимное расположение "
-                       "помещений и место проёмов на стенах — условные: в исходных данных их нет.")
-            components.html(render_html(scene, 620), height=630)
-            if scene["skipped"]:
-                st.caption("Не показаны (нет размеров): " + ", ".join(scene["skipped"]))
-            free = [o for o in spec.openings if not o.room]
-            if free:
-                st.caption(f"Проёмов без привязки к помещению: {sum(o.count for o in free)} — на модели не показаны.")
+        show_3d(spec, qty_df, est)
 
 # ---------------------------------------------------------------- 5. ИИ-проверка
 with tab_ai:
