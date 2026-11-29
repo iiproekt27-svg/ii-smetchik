@@ -1,9 +1,9 @@
-"""Фон страниц «ИИ-сметчик» и «Параметры»: светящийся куб из частиц и луч лампы.
+"""Фон страниц «ИИ-сметчик» и «Параметры»: видео с вращающимся кубом и луч лампы.
 
-Куб медленно вращается на тёмном фоне, цвета — как у главного экрана (сине-фиолетовые). Сверху справа
-светит лампа: широкий луч падает по диагонали вниз-влево на разделы страницы.
-Куб рисуется на <canvas> за содержимым страницы скриптом в родительском окне (один на вкладку браузера);
-он показывается только пока на странице есть метка .cube-bg-on, поэтому на главной и при входе его нет.
+Видео static/cube.webm / cube.mp4 (куб из светящихся частиц, перекрашен в сине-фиолетовые цвета главного экрана)
+крутится по кругу на тёмном фоне. Сверху справа светит лампа: широкий луч падает по диагонали вниз-влево.
+Видео вставляется за содержимым страницы скриптом в родительском окне (одно на вкладку браузера);
+оно показывается только пока на странице есть метка .cube-bg-on, поэтому на главной и при входе его нет.
 Если JavaScript не сработал, остаётся просто тёмный фон с лучом — страница работает как обычно.
 """
 import json
@@ -90,120 +90,28 @@ _CUBE_JS = r"""
   if (window.__cubeBg) return;
   window.__cubeBg = true;
   const doc = document;
-  const cv = doc.createElement("canvas");
-  cv.id = "cube-bg";
-  cv.setAttribute("aria-hidden", "true");
-  cv.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:-1;pointer-events:none;" +
-                     "opacity:0;transition:opacity .8s ease";
-  doc.body.insertBefore(cv, doc.body.firstChild);
-  const ctx = cv.getContext("2d");
-  const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  // Цвета главного экрана: #6f74e6, #7d6ff0, #5a4fd0 и светлые блики
-  const EDGE = "196, 188, 255", VIOLET = "125, 111, 240", BLUE = "111, 116, 230", WHITE = "236, 232, 255";
-
-  // Вершины и рёбра куба [-1, 1]^3
-  const V = [];
-  for (let i = 0; i < 8; i++) V.push([i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1]);
-  const E = [];
-  for (let a = 0; a < 8; a++) for (let b = a + 1; b < 8; b++) {
-    const d = V[a].reduce((s, v, k) => s + (v !== V[b][k]), 0);
-    if (d === 1) E.push([a, b]);
+  const v = doc.createElement("video");
+  v.id = "cube-bg";
+  for (const [src, type] of [["app/static/cube.webm", "video/webm"], ["app/static/cube.mp4", "video/mp4"]]) {
+    const el = doc.createElement("source"); el.src = src; el.type = type; v.appendChild(el);
   }
-  const F = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
-
-  // Частицы: на рёбрах (плотно), «пыль» вокруг рёбер и редкие на гранях
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-  const P = [];
-  function lerp(p, q, t) { return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; }
-  for (const [a, b] of E) {
-    for (let i = 0; i < 140; i++) P.push({p: lerp(V[a], V[b], Math.random()), j: 0.015, s: rnd(.8, 1.8), c: 0, ph: rnd(0, 6.3)});
-    for (let i = 0; i < 260; i++) {
-      const base = lerp(V[a], V[b], Math.random());
-      const off = [gauss() * .22, gauss() * .22, gauss() * .22];
-      P.push({p: [base[0] + off[0], base[1] + off[1], base[2] + off[2]], j: .05, s: rnd(.6, 1.4), c: 1, ph: rnd(0, 6.3)});
-    }
-  }
-  for (const f of F) for (let i = 0; i < 420; i++) {
-    const u = Math.random(), v = Math.random();
-    const p = lerp(lerp(V[f[0]], V[f[1]], u), lerp(V[f[3]], V[f[2]], u), v);
-    P.push({p, j: .02, s: rnd(.6, 1.3), c: 2, ph: rnd(0, 6.3)});
-  }
-  const COL = [[EDGE, .7], [VIOLET, .5], [BLUE, .42]];
-
-  let W = 0, H = 0, dpr = 1;
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    W = innerWidth; H = innerHeight;
-    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  }
-  addEventListener("resize", resize);
-  resize();
-
-  function rot(p, ax, ay, az) {
-    let [x, y, z] = p;
-    let c = Math.cos(ax), s = Math.sin(ax); [y, z] = [y * c - z * s, y * s + z * c];
-    c = Math.cos(ay); s = Math.sin(ay); [x, z] = [x * c + z * s, -x * s + z * c];
-    c = Math.cos(az); s = Math.sin(az); [x, y] = [x * c - y * s, x * s + y * c];
-    return [x, y, z];
-  }
-
-  let drawnStatic = false;
-  function frame(t) {
+  v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true;
+  v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("aria-hidden", "true");
+  // Чёрный фон видео растворяется в тёмном фоне страницы (screen), виден только светящийся куб
+  v.style.cssText = "position:fixed;left:60%;top:56%;width:min(82vh,70vw);height:auto;" +
+                    "transform:translate(-50%,-50%);z-index:-1;pointer-events:none;mix-blend-mode:screen;" +
+                    "-webkit-mask-image:radial-gradient(closest-side,#000 72%,transparent 100%);" +
+                    "mask-image:radial-gradient(closest-side,#000 72%,transparent 100%);" +
+                    "opacity:0;transition:opacity .8s ease";
+  doc.body.insertBefore(v, doc.body.firstChild);
+  function check() {
     const on = !!doc.querySelector(".cube-bg-on");
-    cv.style.opacity = on ? "1" : "0";
-    if (on && !(reduce && drawnStatic)) { draw(reduce ? 4000 : t); drawnStatic = true; }
-    requestAnimationFrame(frame);
+    v.style.opacity = on ? "1" : "0";
+    if (on && v.paused) v.play().catch(() => {});
+    if (!on && !v.paused) v.pause();
   }
-
-  function draw(t) {
-    const ax = t * 0.00021 + 0.5, ay = t * 0.00033, az = t * 0.00009 + 0.3;
-    const size = Math.min(W, H) * 0.16, cx = W * 0.6, cy = H * 0.58, cam = 4.2;
-    const proj = p => { const k = cam / (cam - p[2]); return [cx + p[0] * size * k, cy + p[1] * size * k, k]; };
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
-    ctx.globalCompositeOperation = "lighter";
-
-    // мягкое свечение за кубом
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 2.6);
-    g.addColorStop(0, "rgba(" + VIOLET + ", .30)"); g.addColorStop(.45, "rgba(" + BLUE + ", .10)");
-    g.addColorStop(1, "rgba(" + BLUE + ", 0)");
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-
-    const RV = V.map(v => rot(v, ax, ay, az)), PV = RV.map(proj);
-    // стеклянные грани
-    for (const f of F) {
-      ctx.beginPath();
-      f.forEach((i, k) => k ? ctx.lineTo(PV[i][0], PV[i][1]) : ctx.moveTo(PV[i][0], PV[i][1]));
-      ctx.closePath();
-      const fg = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 1.6);
-      fg.addColorStop(0, "rgba(" + VIOLET + ", .16)"); fg.addColorStop(1, "rgba(" + BLUE + ", .07)");
-      ctx.fillStyle = fg; ctx.fill();
-    }
-    // светящиеся рёбра: три прохода от широкого к тонкому
-    for (const [w, a, col] of [[18, .07, VIOLET], [7, .16, VIOLET], [2.2, .32, EDGE], [1, .6, WHITE]]) {
-      ctx.lineWidth = w; ctx.strokeStyle = "rgba(" + col + "," + a + ")"; ctx.lineCap = "round";
-      ctx.beginPath();
-      for (const [a1, b1] of E) { ctx.moveTo(PV[a1][0], PV[a1][1]); ctx.lineTo(PV[b1][0], PV[b1][1]); }
-      ctx.stroke();
-    }
-    // частицы
-    const ts = t * 0.001;
-    for (let c = 0; c < 3; c++) {
-      ctx.fillStyle = "rgba(" + COL[c][0] + "," + COL[c][1] + ")";
-      for (const q of P) {
-        if (q.c !== c) continue;
-        const wob = q.j * Math.sin(ts * 1.3 + q.ph);
-        const r = rot([q.p[0] + wob, q.p[1] + wob * .7, q.p[2] - wob * .5], ax, ay, az);
-        const [x, y, k] = proj(r);
-        const s = q.s * k;
-        ctx.fillRect(x - s / 2, y - s / 2, s, s);
-      }
-    }
-    ctx.globalCompositeOperation = "source-over";
-  }
-  requestAnimationFrame(frame);
+  setInterval(check, 300);
+  check();
 })();
 """
 
