@@ -24,8 +24,12 @@ body .stApp { background: transparent !important; }
 /* стекло над кубом размываем слабее, чтобы куб читался сквозь панели */
 [data-testid="stTabs"] [role="tabpanel"]::before {
   background: linear-gradient(160deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03));
-  backdrop-filter: blur(5px) saturate(1.2);
-  -webkit-backdrop-filter: blur(5px) saturate(1.2);
+  backdrop-filter: blur(1.5px) saturate(1.1) !important;
+  -webkit-backdrop-filter: blur(1.5px) saturate(1.1) !important;
+}
+[data-testid="stTabs"] [role="tablist"] {
+  backdrop-filter: blur(1.5px) !important;
+  -webkit-backdrop-filter: blur(1.5px) !important;
 }
 
 /* луч лампы: из-за правого верхнего угла вниз-влево */
