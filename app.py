@@ -21,6 +21,7 @@ from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
 from core.glass_tabs import glass_tabs
 from core.glass_theme import glass_theme
+from core.cube_bg import cube_background
 from core.home import home_page, top_nav
 from core.model3d import render_html, scene_data
 from core.rates import RU_HEADERS
@@ -152,6 +153,7 @@ def show_3d(spec: ObjectSpec, qty_df, est, height: int = 620):
 
 # ---------------------------------------------------------------- Параметры
 if ss.page == "params":
+    cube_background()
     st.title("⚙️ Параметры")
     st.caption("Начисления сметы, высота потолков и справочник цен. Значения сохраняются при переходе "
                "между страницами.")
@@ -212,6 +214,7 @@ if ss.page == "3d":
         show_3d(spec3d, q3d, e3d, height=720)
     st.stop()
 
+cube_background()
 if rates_error:
     st.error(rates_error)
 st.title("📐 ИИ-сметчик")
