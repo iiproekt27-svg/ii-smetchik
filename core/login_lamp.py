@@ -2,7 +2,8 @@
 
 Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается, лампа гудит и появляется
 карточка входа. Пока лампа горит, цвет света сам плавно меняется (зелёный, голубой, фиолетовый,
-розовый, янтарный); кружок под лампой сразу переводит к своему цвету. Здесь только оформление: проверка логина остаётся в core/auth.py.
+розовый, янтарный).
+Здесь только оформление: проверка логина остаётся в core/auth.py.
 Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
 """
 import json
@@ -110,17 +111,9 @@ _LAMP = """
                   background: inherit; border-left: inherit; border-bottom: inherit;
                   transform: translateY(-50%) rotate(45deg); }
   body.on .hint { opacity: 0; }
-  .sw { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 12px;
-        opacity: 0; transition: opacity .5s; pointer-events: none; }
-  body.on .sw { opacity: 1; pointer-events: auto; }
-  .sw button { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25);
-               cursor: pointer; padding: 0; transition: transform .15s, border-color .15s, box-shadow .2s; }
-  .sw button:hover { transform: scale(1.15); }
-  .sw button.act { border-color: #fff; box-shadow: 0 0 12px var(--g); }
 </style></head>
 <body>
 <div class="hint" id="hint">Потяните за шнурок</div>
-<div class="sw" id="sw" aria-label="Цвет лампы"></div>
 <svg viewBox="0 0 400 420" aria-label="Настольная лампа">
   <defs>
     <radialGradient id="g" cx="50%" cy="50%" r="50%">
@@ -230,9 +223,9 @@ _LAMP = """
   cord.addEventListener("pointerup", release);
   cord.addEventListener("pointercancel", release);
 
-  // Цвет плавно перетекает по кругу, пока лампа горит; кружок сразу переводит к своему цвету.
+  // Цвет плавно перетекает по кругу, пока лампа горит.
   var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
-  var sw = document.getElementById("sw"), btns = [], STEP = 2600;  // мс на один цвет
+  var STEP = 2600;  // мс на один цвет
   var phase = 0, last = null;
   function paint(ph) {
     var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
@@ -241,8 +234,6 @@ _LAMP = """
     var c = [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * f); }).join(", ");
     document.documentElement.style.setProperty("--c", c);
     if (parentBody) parentBody.style.setProperty("--lamp", c);
-    var near = Math.round(ph) % n;
-    btns.forEach(function (bt, j) { bt.classList.toggle("act", j === near); });
   }
   function tick(t) {
     if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
@@ -250,13 +241,6 @@ _LAMP = """
     paint(phase);
     requestAnimationFrame(tick);
   }
-  colors.forEach(function (c, i) {
-    var bt = document.createElement("button");
-    bt.style.background = "rgb(" + c + ")"; bt.style.setProperty("--g", "rgba(" + c + ", .8)");
-    bt.title = "Цвет лампы";
-    bt.addEventListener("click", function () { phase = i; hum(true); });
-    sw.appendChild(bt); btns.push(bt);
-  });
   paint(0);
   requestAnimationFrame(tick);
 
