@@ -1,8 +1,8 @@
-"""3D-модель: раскладка без наложений, площади стен совпадают с ведомостью, страница собирается."""
+"""3D-модель: дом без наложений и разрывов, площади стен совпадают с ведомостью, страница собирается."""
 import re
 
 from core import calculate, load_rates
-from core.model3d import GAP, render_html, scene_data
+from core.model3d import GAP, render_html, room_kind, scene_data
 from core.models import ObjectSpec, Opening, Room
 from tests.test_core import sample_spec
 
@@ -22,8 +22,9 @@ def test_rooms_do_not_overlap():
     assert len(rs) == 8
     for i, a in enumerate(rs):
         for b in rs[i + 1:]:
-            apart = (a["x"] + a["l"] + GAP / 2 <= b["x"] or b["x"] + b["l"] + GAP / 2 <= a["x"]
-                     or a["z"] + a["w"] + GAP / 2 <= b["z"] or b["z"] + b["w"] + GAP / 2 <= a["z"])
+            e = 1e-6
+            apart = (a["x"] + a["l"] + GAP <= b["x"] + e or b["x"] + b["l"] + GAP <= a["x"] + e
+                     or a["z"] + a["w"] + GAP <= b["z"] + e or b["z"] + b["w"] + GAP <= a["z"] + e)
             assert apart, (a["name"], b["name"])
     sq = next(r for r in rs if r["name"] == "Только площадь")
     assert sq["l"] == sq["w"] == 3.0
@@ -51,3 +52,44 @@ def test_rooms_without_size_are_skipped_and_html_is_safe():
     page = render_html(data)
     assert "three@0.160.0" in page and "__DATA__" not in page
     assert "<b>Зал</b> ·" not in data["rooms"][0]["floor_tip"]  # имя экранировано
+
+
+def _touch(a, b):
+    """Помещения касаются стенами (общий отрезок длиннее 0,5 м)."""
+    e = 1e-6
+    over_x = min(a["x"] + a["l"], b["x"] + b["l"]) - max(a["x"], b["x"])
+    over_z = min(a["z"] + a["w"], b["z"] + b["w"]) - max(a["z"], b["z"])
+    side_x = abs(a["x"] + a["l"] - b["x"]) < e or abs(b["x"] + b["l"] - a["x"]) < e
+    side_z = abs(a["z"] + a["w"] - b["z"]) < e or abs(b["z"] + b["w"] - a["z"]) < e
+    return (side_x and over_z > 0.5) or (side_z and over_x > 0.5)
+
+
+def test_rooms_form_one_house_around_hall():
+    spec = ObjectSpec(rooms=[Room(name="Прихожая", length=5, width=1.5), Room(name="Кухня", length=3.5, width=3),
+                             Room(name="Спальня", length=4, width=3.2), Room(name="Гостиная", length=5, width=4),
+                             Room(name="Санузел", length=2.2, width=1.8, wet=True)],
+                      openings=[Opening(kind="entrance_door", width=0.9, height=2.1, room="Прихожая"),
+                                Opening(kind="window", width=1.4, height=1.5, room="Кухня"),
+                                Opening(kind="door", width=0.8, height=2.1, room="Кухня")])
+    data, _ = build(spec)
+    rs = {r["name"]: r for r in data["rooms"]}
+    hall = rs["Прихожая"]
+    for r in rs.values():  # каждое помещение примыкает к коридору
+        if r is not hall:
+            assert _touch(r, hall), r["name"]
+    assert {w["side"] for w in hall["walls"] if w["shared"]} == {0, 2}  # длинные стены коридора — общие
+    assert next(o for o in hall["openings"])["side"] in (1, 3)  # входная дверь в торце
+    kitchen = rs["Кухня"]
+    win = next(o for o in kitchen["openings"] if o["kind"] == "window")
+    door = next(o for o in kitchen["openings"] if o["kind"] == "door")
+    assert win["side"] in kitchen["outer"] and door["side"] not in kitchen["outer"]
+    assert {r["kind"] for r in rs.values()} == {"hall", "kitchen", "bedroom", "living", "bath"}
+
+
+def test_room_kind_by_name():
+    assert room_kind("Кухня-столовая") == "kitchen"
+    assert room_kind("Совмещённый санузел") == "bath"
+    assert room_kind("Детская спальня") == "kids"
+    assert room_kind("Зал") == "living"
+    assert room_kind("Помещение 3", wet=True) == "bath"
+    assert room_kind("Комната 2") == "room"
