@@ -20,13 +20,14 @@ from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
 from core.glass_tabs import glass_tabs
 from core.glass_theme import glass_theme
+from core.home import TABS, show_navigation
 from core.model3d import render_html, scene_data
 from core.rates import RU_HEADERS
 from core.ru_ui import russify
 from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
                          Room)
 
-st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide",
+st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide", initial_sidebar_state="expanded",
                    menu_items={"About": "ИИ-сметчик — ведомость объёмов работ и предварительная смета "
                                         "по описанию объекта или чертежу. Команда Ctrl+C Ctrl+V, РПЗС 25-7."})
 russify()
@@ -119,15 +120,15 @@ with st.sidebar:
     with st.expander("Справочник расценок"):
         st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
 
-st.title("📐 ИИ-сметчик")
-st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
-           "Каждая строка показывает, откуда взялось число.")
+# ---------------------------------------------------------------- верхние кнопки и главный экран
+show_navigation(len(rates))
 
-tab_in, tab_obj, tab_est, tab_3d, tab_ai = st.tabs([":material/upload_file: 1. Исходные данные",
-                                                    ":material/home_work: 2. Объект",
-                                                    ":material/receipt_long: 3. Ведомость и смета",
-                                                    ":material/view_in_ar: 4. 3D-модель",
-                                                    ":material/fact_check: 5. ИИ-проверка"])
+workspace = st.container(key="workspace")
+workspace.title("📐 ИИ-сметчик")
+workspace.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
+                  "Каждая строка показывает, откуда взялось число.")
+
+tab_in, tab_obj, tab_est, tab_3d, tab_ai = workspace.tabs(TABS, key="tab", on_change="rerun")
 
 # ---------------------------------------------------------------- 1. ввод
 with tab_in:
