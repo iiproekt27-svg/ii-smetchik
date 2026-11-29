@@ -1,7 +1,8 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
 Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается, лампа гудит и появляется
-карточка входа. Цвет света (зелёный, голубой, фиолетовый, розовый, янтарный) выбирается кружками под лампой. Здесь только оформление: проверка логина остаётся в core/auth.py.
+карточка входа. Пока лампа горит, цвет света сам плавно меняется (зелёный, голубой, фиолетовый,
+розовый, янтарный); кружок под лампой сразу переводит к своему цвету. Здесь только оформление: проверка логина остаётся в core/auth.py.
 Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
 """
 import json
@@ -229,24 +230,35 @@ _LAMP = """
   cord.addEventListener("pointerup", release);
   cord.addEventListener("pointercancel", release);
 
-  var colors = COLORS, sw = document.getElementById("sw"), btns = [];
-  function setColor(i) {
-    var c = colors[i];
+  // Цвет плавно перетекает по кругу, пока лампа горит; кружок сразу переводит к своему цвету.
+  var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
+  var sw = document.getElementById("sw"), btns = [], STEP = 2600;  // мс на один цвет
+  var phase = 0, last = null;
+  function paint(ph) {
+    var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
+    f = f * f * (3 - 2 * f);
+    var a = colors[k], b = colors[(k + 1) % n];
+    var c = [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * f); }).join(", ");
     document.documentElement.style.setProperty("--c", c);
     if (parentBody) parentBody.style.setProperty("--lamp", c);
-    btns.forEach(function (b, j) { b.classList.toggle("act", j === i); });
-    try { store && store.setItem("lampColor", String(i)); } catch (e) {}
+    var near = Math.round(ph) % n;
+    btns.forEach(function (bt, j) { bt.classList.toggle("act", j === near); });
+  }
+  function tick(t) {
+    if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
+    last = t;
+    paint(phase);
+    requestAnimationFrame(tick);
   }
   colors.forEach(function (c, i) {
-    var b = document.createElement("button");
-    b.style.background = "rgb(" + c + ")"; b.style.setProperty("--g", "rgba(" + c + ", .8)");
-    b.title = "Цвет лампы";
-    b.addEventListener("click", function () { setColor(i); hum(true); });
-    sw.appendChild(b); btns.push(b);
+    var bt = document.createElement("button");
+    bt.style.background = "rgb(" + c + ")"; bt.style.setProperty("--g", "rgba(" + c + ", .8)");
+    bt.title = "Цвет лампы";
+    bt.addEventListener("click", function () { phase = i; hum(true); });
+    sw.appendChild(bt); btns.push(bt);
   });
-  var ci = 0;
-  try { ci = parseInt(store && store.getItem("lampColor"), 10) || 0; } catch (e) {}
-  setColor(ci % colors.length);
+  paint(0);
+  requestAnimationFrame(tick);
 
   var saved = null;
   try { saved = store && store.getItem("lampOn"); } catch (e) {}
