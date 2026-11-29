@@ -1,25 +1,30 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
-Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается зелёным, лампа гудит,
-и появляется карточка входа. Здесь только оформление: проверка логина остаётся в core/auth.py.
+Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается, лампа гудит и появляется
+карточка входа. Пока лампа горит, цвет света сам плавно меняется (зелёный, голубой, фиолетовый,
+розовый, янтарный); кружок под лампой сразу переводит к своему цвету. Здесь только оформление: проверка логина остаётся в core/auth.py.
 Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
 """
+import json
+
 import streamlit as st
 import streamlit.components.v1 as components
 
-ACCENT = "#7ddc5a"
+# Цвета лампы (как в образце): выбираются кружками под лампой, вся страница входа перекрашивается.
+COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64"]
 
 _CSS = """
 <style>
+:root { --lamp: 125, 220, 90; }
 body .stApp {
   background:
-    radial-gradient(ellipse 60% 70% at 28% 52%, rgba(125, 220, 90, 0) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 70% at 28% 52%, rgba(var(--lamp), 0) 0%, transparent 60%),
     radial-gradient(ellipse at 50% 0%, #1c211d 0%, #0d0f0e 70%);
   transition: background 0.6s ease;
 }
 body.lamp-on .stApp {
   background:
-    radial-gradient(ellipse 60% 70% at 28% 52%, rgba(125, 220, 90, .22) 0%, rgba(40, 90, 40, .10) 40%, transparent 70%),
+    radial-gradient(ellipse 60% 70% at 28% 52%, rgba(var(--lamp), .24) 0%, rgba(var(--lamp), .07) 40%, transparent 70%),
     radial-gradient(ellipse at 50% 0%, #1c241d 0%, #0b0d0c 75%);
 }
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none; }
@@ -36,10 +41,10 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
 }
 [data-testid="stForm"] {
   background: linear-gradient(160deg, rgba(30, 36, 31, .92), rgba(14, 17, 15, .92));
-  border: 1px solid rgba(125, 220, 90, .35);
+  border: 1px solid rgba(var(--lamp), .35);
   border-radius: 20px;
   padding: 1.6rem 1.5rem 1.3rem;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 20px 50px rgba(0, 0, 0, .55), 0 0 60px rgba(125, 220, 90, .18);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 20px 50px rgba(0, 0, 0, .55), 0 0 60px rgba(var(--lamp), .18);
 }
 [data-testid="stForm"] label p { color: rgba(255, 255, 255, .75); font-size: .85rem; }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] {
@@ -48,26 +53,26 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
   border-radius: 10px;
 }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"]:focus-within {
-  border-color: #7ddc5a;
-  box-shadow: 0 0 0 3px rgba(125, 220, 90, .18);
+  border-color: rgb(var(--lamp));
+  box-shadow: 0 0 0 3px rgba(var(--lamp), .18);
 }
 [data-testid="stForm"] [data-testid="stBaseButton-primaryFormSubmit"],
 [data-testid="stForm"] [data-testid="stBaseButton-secondaryFormSubmit"] {
-  background: #7ddc5a;
+  background: rgb(var(--lamp));
   border: 0;
   border-radius: 10px;
-  color: #0d150c;
+  color: #101210;
   font-weight: 600;
-  box-shadow: 0 6px 24px rgba(125, 220, 90, .35);
+  box-shadow: 0 6px 24px rgba(var(--lamp), .35);
   transition: transform .15s, box-shadow .2s, background .2s;
 }
 [data-testid="stForm"] [data-testid="stBaseButton-primaryFormSubmit"]:hover {
-  background: #93e874;
-  color: #0d150c;
+  background: rgb(var(--lamp)); filter: brightness(1.12);
+  color: #101210;
   transform: translateY(-1px);
-  box-shadow: 0 8px 30px rgba(125, 220, 90, .5);
+  box-shadow: 0 8px 30px rgba(var(--lamp), .5);
 }
-[data-testid="stForm"] [data-testid="stBaseButton-primaryFormSubmit"] p { color: #0d150c; }
+[data-testid="stForm"] [data-testid="stBaseButton-primaryFormSubmit"] p { color: #101210; }
 
 /* пока лампа выключена, карточки не видно */
 body.lamp-off .lamp-head,
@@ -85,6 +90,7 @@ _LAMP = """
 <!doctype html>
 <html><head><meta charset="utf-8">
 <style>
+  :root { --c: 125, 220, 90; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
                font-family: "Source Sans Pro", system-ui, sans-serif; user-select: none; }
   svg { width: 100%; height: 100%; display: block; }
@@ -104,19 +110,27 @@ _LAMP = """
                   background: inherit; border-left: inherit; border-bottom: inherit;
                   transform: translateY(-50%) rotate(45deg); }
   body.on .hint { opacity: 0; }
+  .sw { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 12px;
+        opacity: 0; transition: opacity .5s; pointer-events: none; }
+  body.on .sw { opacity: 1; pointer-events: auto; }
+  .sw button { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25);
+               cursor: pointer; padding: 0; transition: transform .15s, border-color .15s, box-shadow .2s; }
+  .sw button:hover { transform: scale(1.15); }
+  .sw button.act { border-color: #fff; box-shadow: 0 0 12px var(--g); }
 </style></head>
 <body>
 <div class="hint" id="hint">Потяните за шнурок</div>
+<div class="sw" id="sw" aria-label="Цвет лампы"></div>
 <svg viewBox="0 0 400 420" aria-label="Настольная лампа">
   <defs>
     <radialGradient id="g" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="ACCENT" stop-opacity=".55"/>
-      <stop offset="60%" stop-color="ACCENT" stop-opacity=".10"/>
-      <stop offset="100%" stop-color="ACCENT" stop-opacity="0"/>
+      <stop offset="0%" style="stop-color: rgb(var(--c))" stop-opacity=".55"/>
+      <stop offset="60%" style="stop-color: rgb(var(--c))" stop-opacity=".10"/>
+      <stop offset="100%" style="stop-color: rgb(var(--c))" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="c" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="ACCENT" stop-opacity=".45"/>
-      <stop offset="100%" stop-color="ACCENT" stop-opacity="0"/>
+      <stop offset="0%" style="stop-color: rgb(var(--c))" stop-opacity=".45"/>
+      <stop offset="100%" style="stop-color: rgb(var(--c))" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="shade" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#3b443d"/><stop offset="100%" stop-color="#151916"/>
@@ -140,7 +154,7 @@ _LAMP = """
   <g transform="rotate(8 175 120)">
     <path d="M150 74 Q175 58 200 74 L232 168 L118 168 Z" fill="url(#shade)" stroke="#4a554c" stroke-width="1.5"/>
     <ellipse cx="175" cy="168" rx="57" ry="9" fill="#0d100e"/>
-    <ellipse class="bulb-on" cx="175" cy="168" rx="50" ry="7" fill="ACCENT"/>
+    <ellipse class="bulb-on" cx="175" cy="168" rx="50" ry="7" style="fill: rgb(var(--c))"/>
     <ellipse cx="175" cy="74" rx="12" ry="5" fill="url(#brass)"/>
   </g>
   <!-- шнурок -->
@@ -216,13 +230,43 @@ _LAMP = """
   cord.addEventListener("pointerup", release);
   cord.addEventListener("pointercancel", release);
 
+  // Цвет плавно перетекает по кругу, пока лампа горит; кружок сразу переводит к своему цвету.
+  var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
+  var sw = document.getElementById("sw"), btns = [], STEP = 2600;  // мс на один цвет
+  var phase = 0, last = null;
+  function paint(ph) {
+    var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
+    f = f * f * (3 - 2 * f);
+    var a = colors[k], b = colors[(k + 1) % n];
+    var c = [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * f); }).join(", ");
+    document.documentElement.style.setProperty("--c", c);
+    if (parentBody) parentBody.style.setProperty("--lamp", c);
+    var near = Math.round(ph) % n;
+    btns.forEach(function (bt, j) { bt.classList.toggle("act", j === near); });
+  }
+  function tick(t) {
+    if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
+    last = t;
+    paint(phase);
+    requestAnimationFrame(tick);
+  }
+  colors.forEach(function (c, i) {
+    var bt = document.createElement("button");
+    bt.style.background = "rgb(" + c + ")"; bt.style.setProperty("--g", "rgba(" + c + ", .8)");
+    bt.title = "Цвет лампы";
+    bt.addEventListener("click", function () { phase = i; hum(true); });
+    sw.appendChild(bt); btns.push(bt);
+  });
+  paint(0);
+  requestAnimationFrame(tick);
+
   var saved = null;
   try { saved = store && store.getItem("lampOn"); } catch (e) {}
   apply(saved === "1");
 })();
 </script>
 </body></html>
-""".replace("ACCENT", ACCENT)
+""".replace("COLORS", json.dumps(COLORS))
 
 
 def lamp_login_header() -> None:
