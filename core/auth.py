@@ -53,10 +53,13 @@ def require_login() -> None:
                 st.rerun()
         return
 
-    _, mid, _ = st.columns([1, 1.2, 1])
-    with mid:
-        st.title("📐 ИИ-сметчик")
-        st.write("Войдите, чтобы открыть сервис.")
+    from core.login_lamp import lamp_login_header, login_title
+
+    lamp_col, form_col = st.columns([1.1, 1], vertical_alignment="center", gap="large")
+    with lamp_col:
+        lamp_login_header()
+    with form_col:
+        login_title()
         with st.form("login"):
             login = st.text_input("Логин")
             password = st.text_input("Пароль", type="password")
