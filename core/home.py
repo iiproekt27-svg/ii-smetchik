@@ -1,9 +1,19 @@
-"""Главный экран после входа и верхние кнопки перехода между разделами.
+"""Шапка с разделами и главная страница после входа.
 
 Разделы переключаются только стилями: рабочая область (вкладки и боковая панель) строится при каждом
 запуске, даже когда не видна, поэтому введённые данные не теряются при переходах.
 """
+from html import escape
+from pathlib import Path
+
 import streamlit as st
+
+from core import calculate, load_rates
+from core.brand import MARK, NAME, TAGLINE
+from core.dxf_reader import read_dxf
+from core.estimate import EstimateParams
+from core.panorama import panorama_html
+from core.style import HIDE_SIDEBAR_CSS
 
 TABS = [":material/upload_file: 1. Исходные данные",
         ":material/home_work: 2. Объект",
@@ -12,131 +22,76 @@ TABS = [":material/upload_file: 1. Исходные данные",
         ":material/fact_check: 5. ИИ-проверка"]
 TAB_INPUT, TAB_OBJECT, TAB_ESTIMATE, TAB_3D, TAB_AI = TABS
 
-NAV = (("home", "Главная"), ("app", "ИИ-сметчик"), ("params", "Параметры"), ("model", "3D-модель"))
+NAV = (("home", "Главная"), ("app", "Смета"), ("params", "Параметры"), ("model", "3D-модель"))
 
-_COMMON_CSS = """
-[data-testid="stMainBlockContainer"] { padding-top: 3.4rem; }  /* кнопки разделов у самого верха */
+SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "квартира_2к.dxf"
+# отделка для примера на главной: (пол, стены, мокрая зона)
+_SAMPLE_FINISH = {"Кухня": ("porcelain_tile", "wallpaper", False), "Санузел": ("porcelain_tile", "tile", True)}
+_ROOM_FINISH = ("laminate", "paint", False)
 
-/* верхние кнопки: активная тёмная, остальные прозрачные с контуром */
-.st-key-nav [data-testid^="stBaseButton"] {
-  min-height: 44px; border-radius: 999px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-}
-.st-key-nav [data-testid="stBaseButton-secondary"] {
-  background: rgba(255, 255, 255, .06); border: 1.5px solid rgba(255, 255, 255, .78);
-}
-.st-key-nav [data-testid="stBaseButton-secondary"]:hover { background: rgba(255, 255, 255, .24); border-color: #fff; }
-.st-key-nav [data-testid="stBaseButton-primary"] {
-  background: rgba(20, 20, 38, .9); border: 1.5px solid rgba(255, 255, 255, .18);
-}
-.st-key-nav p { font-weight: 600; white-space: nowrap; }
-
-.user-pill {
-  display: block; padding: 10px 14px; border-radius: 999px; text-align: center; color: #fff; font-weight: 600;
-  background: #55539c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.st-key-userbox button {
-  min-height: 44px; border-radius: 999px; background: rgba(255, 255, 255, .06);
-  border: 1.5px solid rgba(255, 255, 255, .7);
-}
-"""
-
-# боковая панель с параметрами видна только в разделе «Параметры»
-_HIDE_SIDEBAR_CSS = """
-[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
-[data-testid="stExpandSidebarButton"] { display: none !important; }
-"""
-
-_HOME_CSS = _HIDE_SIDEBAR_CSS + """
+HOME_CSS = HIDE_SIDEBAR_CSS + """
 .st-key-workspace { display: none !important; }
-body .stApp { background: linear-gradient(145deg, #3d4580 0%, #6a6fb4 55%, #8b82c9 100%); }
-[data-testid="stMainBlockContainer"] { max-width: 1440px; padding: 3.4rem 2rem 1.5rem; }
+.eyebrow { margin: 40px 0 18px; font: 400 .75rem var(--mono); letter-spacing: .09em; color: var(--ash); }
+.hero h1 {
+  margin: 0 0 20px; padding: 0; font-size: clamp(2.3rem, 4.4vw, 4rem); font-weight: 400; line-height: 1.08;
+  letter-spacing: -.03em; color: var(--ink);
+}
+.hero h1 em { font-style: normal; color: var(--ember); }
+.hero p { max-width: 480px; margin: 0 0 8px; font: 400 1.25rem/1.5 var(--serif); color: var(--ash); }
 
-.st-key-home_frame {
-  background: #07070c; border-radius: 36px; padding: 18px; box-shadow: 0 30px 70px rgba(10, 10, 40, .5);
+.sheet {
+  margin-top: 40px; background: var(--bone); border: 1px solid var(--stone); border-radius: 4px;
+  box-shadow: 0 18px 40px rgba(38, 37, 30, .08);
 }
-.st-key-home_left, .st-key-home_hero, .st-key-home_side {
-  min-height: clamp(540px, calc(100vh - 150px), 640px);  /* на невысоком экране ноутбука всё помещается целиком */
+.sheet header, .sheet footer {
+  display: flex; justify-content: space-between; gap: 16px; padding: 14px 20px; align-items: baseline;
 }
+.sheet header { border-bottom: 1px solid var(--stone); font: 400 .74rem var(--mono); color: var(--ash); }
+.sheet .row {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 13px 20px;
+  border-bottom: 1px solid var(--stone); background: var(--paper);
+}
+.sheet .row b { font-weight: 500; font-size: .92rem; }
+.sheet .row i { font-style: normal; font-size: .92rem; text-align: right; white-space: nowrap; }
+.sheet .row code {
+  grid-column: 1 / -1; padding: 0; background: none; font: 400 .74rem var(--mono); color: var(--ash);
+}
+.sheet footer span { font: 400 .74rem var(--mono); color: var(--ash); }
+.sheet footer strong { font-size: 1.7rem; font-weight: 400; letter-spacing: -.02em; white-space: nowrap; }
 
-/* три колонки всегда одной высоты */
-.st-key-home_frame [data-testid="stColumn"], .st-key-home_frame [data-testid="stColumn"] > div,
-.st-key-home_frame div:has(> .st-key-home_left), .st-key-home_frame div:has(> .st-key-home_hero),
-.st-key-home_frame div:has(> .st-key-home_side) { display: flex; flex-direction: column; }
-.st-key-home_frame [data-testid="stColumn"] > div,
-.st-key-home_frame div:has(> .st-key-home_left), .st-key-home_frame div:has(> .st-key-home_hero),
-.st-key-home_frame div:has(> .st-key-home_side),
-.st-key-home_left, .st-key-home_hero, .st-key-home_side { flex: 1 0 auto; }
-
-.st-key-home_left { padding: 14px 20px 4px 8px; }
-.st-key-start { margin-top: auto; }
-.st-key-start button {
-  min-height: 62px; border-radius: 999px; background: transparent; border: 1.5px solid rgba(255, 255, 255, .75);
-  color: #fff; padding: 8px;
-}
-.st-key-start button:hover { background: rgba(255, 255, 255, .12); border-color: #fff; color: #fff; }
-.st-key-start button div, .st-key-start button > span { width: 100%; justify-content: flex-start; }
-.st-key-start button *:has(> [data-testid="stIconMaterial"]) { flex: 0 0 44px; width: 44px; height: 44px; }
-.st-key-start button [data-testid="stIconMaterial"] {
-  display: flex; flex: 0 0 44px; align-items: center; justify-content: center; box-sizing: border-box;
-  width: 44px; height: 44px; margin-right: 14px; border: 1.5px solid #fff; border-radius: 50%;
-}
-.st-key-start button [data-testid="stMarkdownContainer"] { width: auto; }
-.st-key-start p { font-size: 1.05rem; font-weight: 600; white-space: nowrap; }
-.brand { color: #fff; }
-.brand .mark { font-size: 3.4rem; line-height: 1; }
-.brand .name { margin-top: 8px; font-size: 1.35rem; font-weight: 800; letter-spacing: .02em; }
-.about { margin-top: clamp(40px, calc(100vh - 600px), 250px); color: #fff; }
-.about h4 { margin: 0 0 10px; padding: 0; font-size: 1.35rem; color: #fff; }
-.about p { margin: 0 0 8px; font-size: .86rem; line-height: 1.45; color: rgba(255, 255, 255, .72); }
-
-.st-key-home_hero {
-  padding: 18px 22px 34px; border-radius: 30px 30px 0 30px; overflow: hidden;
-  background:
-    linear-gradient(135deg, rgba(48, 56, 168, .78) 0%, rgba(78, 82, 196, .42) 55%, rgba(132, 108, 220, .55) 100%),
-    url("app/static/background.jpg?v=2") center / cover no-repeat;
-}
-.headline { margin-top: auto; padding: clamp(50px, calc(100vh - 740px), 120px) 0 0 22px; color: #fff; text-shadow: 0 2px 18px rgba(10, 10, 50, .65); }
-.headline h2 { margin: 0 0 18px; padding: 0; font-size: clamp(2rem, 3.6vw, 3.3rem); line-height: 1.12; color: #fff; }
-.headline p { max-width: 440px; margin: 0; font-size: 1.05rem; line-height: 1.5; }
-.st-key-home_hero > div:last-child { margin-top: auto; margin-bottom: auto; }
-
-.st-key-home_side { gap: 0; }
-.st-key-home_side > div:last-child, .st-key-home_cards > div {
-  display: flex; flex: 1 1 auto; flex-direction: column;
-}
-.st-key-home_user { padding: 0 0 14px 16px; }
-.st-key-home_cards {
-  flex: 1; gap: 14px; padding: 18px 16px; border-radius: 0 30px 30px 0;
-  background: linear-gradient(180deg, #5560c9 0%, #4a55c4 45%, #7a6bc8 100%);
-}
-[class*="st-key-card_"] {
-  flex: 1; gap: 6px; padding: 18px 18px 14px; border-radius: 22px;
-  background: linear-gradient(160deg, rgba(40, 82, 235, .92), rgba(45, 70, 200, .62));
-}
-.card h3 { margin: 0 0 6px; padding: 0; font-size: 1.3rem; line-height: 1.2; color: #fff; }
-.card p { margin: 0; font-size: .84rem; line-height: 1.45; color: rgba(255, 255, 255, .82); }
-[class*="st-key-card_"] > div:last-child { margin-top: auto; align-self: flex-end; width: auto; }
-[class*="st-key-card_"] button {
-  width: 42px; height: 42px; min-height: 42px; padding: 0; border-radius: 50%;
-  background: transparent; border: 1.5px solid rgba(255, 255, 255, .8); color: #fff;
-}
-[class*="st-key-card_"] button:hover { background: rgba(255, 255, 255, .2); border-color: #fff; color: #fff; }
-
-@media (max-height: 760px) and (min-width: 641px) {
-  [class*="st-key-card_"] { gap: 2px; padding: 12px 16px 10px; }
-  .card h3 { font-size: 1.1rem; }
-  [class*="st-key-card_"] button { width: 34px; height: 34px; min-height: 34px; }
+.st-key-features { margin-top: 56px; border-top: 1px solid var(--stone); }
+.feature { padding-top: 18px; }
+.feature small { font: 400 .74rem var(--mono); color: var(--ember); }
+.feature h3 { margin: 8px 0 6px; padding: 0; font-size: 1.15rem; font-weight: 500; }
+.feature p { min-height: 3.1em; margin: 0; font: 400 1.04rem/1.45 var(--serif); color: var(--ash); }
+.legal {
+  margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--stone);
+  font: 400 .74rem/1.6 var(--mono); color: var(--ash);
 }
 
-@media (max-width: 640px) {
-  .st-key-home_left, .st-key-home_hero, .st-key-home_side { min-height: 0; }
-  .about { margin-top: 24px; }
-  .headline { padding: 40px 0 10px; }
-  .st-key-home_hero, .st-key-home_cards { border-radius: 24px; }
-  .st-key-home_user { padding: 12px 0 14px; }
-  /* на телефоне сначала кнопки разделов и заголовок, «О проекте» — в конце */
-  .st-key-home_frame [data-testid="stColumn"]:first-child { order: 3; }
+/* панорама: на весь экран позади содержимого, клики проходят сквозь неё */
+html, body { background: #151620; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {
+  background: transparent !important;
 }
+[data-testid="stMainBlockContainer"] { position: relative; z-index: 1; }
+.st-key-pano { position: fixed !important; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.st-key-pano iframe {
+  position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; height: 100lvh !important;
+  border: 0; pointer-events: none;
+}
+
+/* текст поверх тёмной панорамы — светлый; карточка-смета остаётся «бумажной» */
+.hero, .feature, .legal, .eyebrow, .st-key-header { text-shadow: 0 1px 14px rgba(8, 9, 16, .55); }
+.hero h1, .feature h3, .brand b { color: #fbfaf6; }
+.hero h1 em, .feature small { color: #ff8a4c; }
+.hero p, .feature p { color: rgba(251, 250, 246, .84); }
+.eyebrow, .legal, .brand span, .user { color: rgba(251, 250, 246, .7); }
+.st-key-header, .st-key-features, .legal, .brand span { border-color: rgba(251, 250, 246, .22); }
+.st-key-nav [data-testid="stBaseButton-tertiary"], .st-key-nav [data-testid="stBaseButton-tertiary"] p {
+  color: #fbfaf6;
+}
+.sheet { text-shadow: none; box-shadow: 0 30px 70px rgba(5, 6, 12, .5); }
 """
 
 
@@ -150,7 +105,7 @@ def _open(item: str) -> None:
     if item == "model":
         go("app", TAB_3D)
     elif item == "app":
-        # из 3D-модели кнопка «ИИ-сметчик» возвращает к вводу данных
+        # из 3D-модели кнопка «Смета» возвращает к вводу данных
         go("app", TAB_INPUT if st.session_state.get("tab") == TAB_3D else None)
     else:
         go(item)
@@ -161,80 +116,91 @@ def _active() -> str:
     return "model" if ss.page == "app" and ss.get("tab") == TAB_3D else ss.page
 
 
-def _nav() -> None:
-    active = _active()
-    with st.container(key="nav", horizontal=True):
-        for item, label in NAV:
-            st.button(label, key=f"nav_{item}", type="primary" if item == active else "secondary",
-                      width="stretch", on_click=_open, args=(item,))
+def _header() -> None:
+    with st.container(key="header"):
+        brand, nav, user = st.columns([2.6, 4.2, 2.2], vertical_alignment="center")
+        with brand:
+            st.html(f'<div class="brand">{MARK}<b>{NAME}</b><span>{TAGLINE}</span></div>')
+        with nav, st.container(key="nav", horizontal=True, horizontal_alignment="center", gap="xsmall"):
+            active = _active()
+            for item, label in NAV:
+                st.button(label, key=f"nav_{item}", type="secondary" if item == active else "tertiary",
+                          on_click=_open, args=(item,))
+        login = st.session_state.get("auth_user")
+        if login:
+            with user, st.container(key="userbox", horizontal=True, horizontal_alignment="right",
+                                    vertical_alignment="center"):
+                st.html(f'<span class="user">{escape(login)}</span>', width="content")
+                if st.button("Выйти", key="logout_top"):
+                    st.session_state.clear()
+                    st.rerun()
 
 
-def _user_box() -> None:
-    user = st.session_state.get("auth_user")
-    if not user:
-        return
-    with st.container(key="userbox", horizontal=True, vertical_alignment="center"):
-        if st.button("Выйти", key="logout_top", width="stretch"):
-            st.session_state.clear()
-            st.rerun()
-        safe = user.replace("&", "&amp;").replace("<", "&lt;")
-        st.html(f'<span class="user-pill">{safe}</span>')
+def _money(v: float) -> str:
+    return f"{v:,.0f} ₸".replace(",", " ")
 
 
-def _prices_title(n: int) -> str:
-    if n % 10 == 1 and n % 100 != 11:
-        return f"{n} расценка"
-    return f"{n} расценки" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else f"{n} расценок"
+@st.cache_data(show_spinner=False)
+def sample_estimate() -> tuple[list[dict], float]:
+    """Пример для главной: тот же расчёт, что в рабочей области, по чертежу из samples/."""
+    spec = read_dxf(SAMPLE, ceiling_height=2.8)
+    for room in spec.rooms:
+        room.floor_finish, room.wall_finish, room.wet = _SAMPLE_FINISH.get(room.name, _ROOM_FINISH)
+        room.ceiling_finish, room.screed, room.plaster_walls = "stretch", True, True
+    qty, est, _ = calculate(spec, load_rates(), EstimateParams())
+    rows = qty[qty.room == "Гостиная"].drop_duplicates("rate_code").head(4)
+    return rows[["name", "unit", "quantity", "formula"]].to_dict("records"), float(est.total)
+
+
+def _sheet() -> str:
+    rows, total = sample_estimate()
+    body = "".join(f'<div class="row"><b>{escape(r["name"])}</b><i>{r["quantity"]:g} {escape(r["unit"])}</i>'
+                   f'<code>{escape(r["formula"])}</code></div>' for r in rows)
+    return (f'<div class="sheet"><header><span>{SAMPLE.name}</span><span>Гостиная</span></header>{body}'
+            f'<footer><span>Вся квартира по примеру, с накладными и НДС</span>'
+            f'<strong>{_money(total)}</strong></footer></div>')
 
 
 def _home(prices: int) -> None:
-    cards = (
-        ("prices", _prices_title(prices),"Рыночные цены Казахстана с источником у каждой. Можно загрузить свою базу.",
-         ("params", None)),
-        ("model", "3D-модель объекта", "Помещения с отделкой: наведите курсор — площадь, работы и стоимость.",
-         ("app", TAB_3D)),
-        ("export", "Смета в Excel и PDF", "Ведомость объёмов работ, смета и стоимость по помещениям.",
-         ("app", TAB_ESTIMATE)),
-    )
-    with st.container(key="home_frame"):
-        left, hero, side = st.columns([2.2, 5.4, 2.4], gap=None)
-        with left, st.container(key="home_left"):
-            st.html('<div class="brand"><div class="mark">📐</div><div class="name">ИИ-сметчик</div></div>'
-                    '<div class="about"><h4>О проекте</h4><p>Команда Ctrl+C Ctrl+V</p><p>Группа РПЗС 25-7</p>'
-                    '<p>Смета предварительная и не заменяет проектно-сметную документацию.</p></div>')
-            st.button("Начать расчёт", key="start", icon=":material/arrow_forward:", width="stretch",
+    left, right = st.columns([5, 4.4], gap="large")
+    with left:
+        st.html('<div class="hero"><div class="eyebrow">СМЕТА РЕМОНТА · КАЗАХСТАН</div>'
+                '<h1>Смета, в которой видно <em>каждое число</em></h1>'
+                f'<p>Опишите объект или загрузите чертёж. «{NAME}» составит ведомость объёмов работ и '
+                'предварительную смету — с формулой в каждой строке и источником каждой цены.</p></div>')
+        with st.container(horizontal=True, gap="small"):
+            st.button("Начать расчёт", key="start", type="primary", icon=":material/arrow_forward:",
                       on_click=go, args=("app", TAB_INPUT))
-        with hero, st.container(key="home_hero"):
-            _nav()
-            st.html('<div class="headline"><h2>Смета ремонта<br>с помощью ИИ</h2>'
-                    '<p>Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. '
-                    'Каждая строка показывает, откуда взялось число.</p></div>')
-        with side, st.container(key="home_side"):
-            with st.container(key="home_user"):
-                _user_box()
-            with st.container(key="home_cards"):
-                for key, title, text, target in cards:
-                    with st.container(key=f"card_{key}"):
-                        st.html(f'<div class="card"><h3>{title}</h3><p>{text}</p></div>')
-                        st.button("", key=f"go_{key}", icon=":material/chevron_right:", help=title,
-                                  on_click=go, args=target)
+            st.button("Настроить параметры", key="home_params", on_click=go, args=("params",))
+    with right:
+        st.html(_sheet())
+
+    features = (
+        ("input", "Исходные данные", "Текст, чертёж DXF, PDF или фото плана.", TAB_INPUT),
+        ("estimate", "Ведомость и смета", f"Расценок в справочнике: {prices}. Выгрузка в Excel и PDF.", TAB_ESTIMATE),
+        ("model", "3D-модель", "Площади, отделка и стоимость по каждой поверхности.", TAB_3D),
+        ("ai", "Проверка ИИ", "Замечания к смете и уточняющие вопросы.", TAB_AI),
+    )
+    with st.container(key="features"):
+        for number, (column, (key, title, text, tab)) in enumerate(zip(st.columns(4, gap="medium"), features), 1):
+            with column:
+                st.html(f'<div class="feature"><small>0{number}</small><h3>{title}</h3><p>{text}</p></div>')
+                st.button("Открыть", key=f"feat_{key}", icon=":material/north_east:", on_click=go,
+                          args=("app", tab))
+    st.html('<div class="legal">Команда Ctrl+C Ctrl+V · группа РПЗС 25-7<br>'
+            'Смета предварительная и не заменяет проектно-сметную документацию.</div>')
 
 
 def show_navigation(prices: int) -> None:
-    """Верхние кнопки и главный экран. Вызывается после боковой панели и до рабочей области."""
+    """Шапка и главная страница. Вызывается после боковой панели и до рабочей области."""
     page = st.session_state.setdefault("page", "home")
-    extra = {"home": _HOME_CSS, "app": _HIDE_SIDEBAR_CSS}.get(page, "")
-    st.html(f"<style>{_COMMON_CSS}{extra}</style>")
-    # оба блока создаются всегда, чтобы виджеты рабочей области не пересоздавались при переходах
-    top = st.container(key="topbar")
+    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS}.get(page, "")
+    st.html(f"<style>{extra}</style>")
+    _header()
+    # блок создаётся всегда, чтобы виджеты рабочей области не пересоздавались при переходах
     home = st.container(key="home")
     if page == "home":
         with home:
+            with st.container(key="pano"):
+                st.iframe(panorama_html(), height=1)
             _home(prices)
-    else:
-        with top:
-            left, right = st.columns([3.4, 1.3], vertical_alignment="center", gap="large")
-            with left:
-                _nav()
-            with right:
-                _user_box()

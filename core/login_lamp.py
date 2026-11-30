@@ -11,7 +11,9 @@ import json
 import streamlit as st
 import streamlit.components.v1 as components
 
-# Цвета лампы (как в образце): выбираются кружками под лампой, вся страница входа перекрашивается.
+from core.brand import MARK, NAME, TAGLINE
+
+#Цвета лампы (как в образце): выбираются кружками под лампой, вся страница входа перекрашивается.
 COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64"]
 
 _CSS = """
@@ -48,6 +50,16 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 20px 50px rgba(0, 0, 0, .55), 0 0 60px rgba(var(--lamp), .18);
 }
 [data-testid="stForm"] label p { color: rgba(255, 255, 255, .75); font-size: .85rem; }
+/* сайт светлый, а страница входа тёмная: поля и сообщение об ошибке перекрашиваются здесь */
+[data-testid="stForm"] input { background: transparent; color: #f2f5f1; caret-color: #f2f5f1; }
+[data-testid="stForm"] [data-testid="stTextInputRootElement"] * { background-color: transparent; }
+[data-testid="stForm"] [data-testid="stTextInputRootElement"] button { color: rgba(255, 255, 255, .75); }
+[data-testid="stForm"] [data-testid="InputInstructions"] { color: rgba(255, 255, 255, .6); }
+[data-testid="stAlertContainer"], [data-testid="stAlertContainer"] p { color: #ffd9d4; }
+[data-testid="stHeader"] button { color: #f2f5f1; }
+.lamp-head .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; color: #f2f5f1; }
+.lamp-head .logo img { width: 34px; height: 34px; }
+.lamp-head .logo b { font-size: 1.35rem; font-weight: 500; }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] {
   background: rgba(255, 255, 255, .05);
   border: 1px solid rgba(255, 255, 255, .14);
@@ -260,4 +272,5 @@ def lamp_login_header() -> None:
 
 
 def login_title() -> None:
-    st.html('<div class="lamp-head"><h1>Вход</h1><p>ИИ-сметчик · смета ремонта за минуту</p></div>')
+    st.html(f'<div class="lamp-head"><div class="logo">{MARK}<b>{NAME}</b></div><h1>Вход</h1>'
+            f'<p>{TAGLINE} · смета ремонта за минуту</p></div>')

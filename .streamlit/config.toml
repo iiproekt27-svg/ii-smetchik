@@ -7,10 +7,27 @@ showErrorDetails = false
 gatherUsageStats = false
 
 [server]
-# Отдаёт файлы из папки static/ (фон страницы)
+# Отдаёт файлы из папки static/
 enableStaticServing = true
 
+# Оформление «тёплая бумага», правила — в DESIGN.md
 [theme]
-# Стеклянное оформление рассчитано на тёмную тему
-base = "dark"
-primaryColor = "#7ddc5a"
+base = "light"
+primaryColor = "#26251e"
+backgroundColor = "#f7f7f4"
+secondaryBackgroundColor = "#f0efe9"
+textColor = "#26251e"
+linkColor = "#f54e00"
+borderColor = "#dcdbd4"
+showWidgetBorder = true
+baseRadius = "4px"
+buttonRadius = "4px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, sans-serif"
+codeFont = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
+headingFontWeights = [400, 400, 500, 500, 500, 500]
+dataframeHeaderBackgroundColor = "#f0efe9"
+chartCategoricalColors = ["#34785c", "#c08532", "#f54e00", "#7a7974", "#cf2d56"]
+
+[theme.sidebar]
+backgroundColor = "#f0efe9"
+secondaryBackgroundColor = "#f7f7f4"

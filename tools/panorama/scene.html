@@ -1,0 +1,321 @@
+<!doctype html>
+<!--
+  Сцена для панорамы главной страницы: недостроенный этаж высотки над вечерним городом у гор.
+  Всё нарисовано кодом (three.js), без чужих картинок и текстур. Рендер шести граней куба
+  запускает tools/panorama/render.py; результат — static/pano/face0..5.jpg.
+-->
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from "three";
+
+const SIZE = 1536;
+const rand = (() => { let s = 20261130; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+
+// ---------------------------------------------------------------- шум
+function hash(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, o = 5) { let s = 0, a = .5, f = 1; for (let i = 0; i < o; i++) { s += a * vnoise(x * f, y * f); a *= .5; f *= 2; } return s; }
+
+// ---------------------------------------------------------------- рендерер и сцена
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(SIZE, SIZE);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const HAZE = new THREE.Color("#c79a86");
+scene.fog = new THREE.FogExp2(HAZE, 0.00026);
+const SUN = new THREE.Vector3(-0.93, 0.085, 0.36).normalize();
+const GROUND = -62;                       // земля ниже нашего этажа
+
+// ---------------------------------------------------------------- небо
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(9000, 64, 32), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { sun: { value: SUN }, haze: { value: HAZE } },
+  vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `
+    varying vec3 vDir; uniform vec3 sun; uniform vec3 haze;
+    float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+    float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+      return mix(mix(h2(i),h2(i+vec2(1,0)),f.x), mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x), f.y); }
+    float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<6;i++){ s+=a*vn(p); p*=2.03; a*=.5; } return s; }
+    void main(){
+      vec3 d = normalize(vDir); float h = d.y; float s = max(dot(d, sun), 0.);
+      vec3 zenith = vec3(.11,.15,.33), mid = vec3(.48,.42,.62), warm = vec3(1.,.62,.36);
+      vec3 col = mix(mid, zenith, smoothstep(.02,.55,h));
+      col = mix(col, warm, pow(s, 3.) * (1. - smoothstep(0.,.45,h)) * .9);
+      col = mix(haze, col, smoothstep(-.02,.09,h));                 // у горизонта — цвет дымки
+      col = mix(col, haze*.35, smoothstep(.0,-.25,h));
+      // облака: вытянутые полосы, подсвеченные со стороны солнца
+      if (h > .01) {
+        vec2 p = d.xz / (h + .12) * 1.6;
+        float c = fbm(p * vec2(1., 3.2) + 7.3);
+        c = smoothstep(.52, .78, c) * smoothstep(.01, .12, h) * (1. - smoothstep(.45, .9, h));
+        vec3 lit = mix(vec3(.62,.46,.62), vec3(1.,.74,.55), pow(s, 2.));
+        col = mix(col, lit, c * .85);
+      }
+      col += vec3(1.,.72,.45) * pow(s, 60.) * .9 + vec3(1.,.9,.75) * smoothstep(.9994,.9998,s) * 3.;
+      gl_FragColor = vec4(col, 1.);
+    }`,
+})));
+
+// ---------------------------------------------------------------- свет
+const sunLight = new THREE.DirectionalLight("#ffb27a", 3.1);
+sunLight.position.copy(SUN).multiplyScalar(120);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(4096, 4096);
+Object.assign(sunLight.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 400 });
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.03;
+scene.add(sunLight, sunLight.target);
+scene.add(new THREE.HemisphereLight("#9aa9d6", "#3d2f2a", 0.85));
+
+// ---------------------------------------------------------------- горы (Заилийский Алатау)
+function ridge(radius, rows, height, center, width, seed, base, peak) {
+  const N = 900, pos = [], col = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const a = i / N * Math.PI * 2;
+    let da = Math.abs(((a - center + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    const env = Math.max(0, Math.cos(Math.min(da / width, Math.PI / 2)));
+    const r1 = 1 - Math.abs(vnoise(a * 9 + seed, seed) * 2 - 1);
+    const r2 = 1 - Math.abs(vnoise(a * 31 + seed, seed * 2) * 2 - 1);
+    const top = 25 + height * env * (0.45 + 0.55 * (0.7 * r1 * r1 + 0.3 * r2)) + 20 * fbm(a * 20, seed);
+    for (let j = 0; j <= rows; j++) {
+      const t = j / rows, y = GROUND - 10 + (top + 10) * t, rr = radius - t * radius * 0.06;
+      pos.push(Math.cos(a) * rr, y, Math.sin(a) * rr);
+      const snow = top > 230 && t > 0.62 + 0.18 * vnoise(a * 60, j) ? 1 : 0;
+      const c = new THREE.Color(base).lerp(new THREE.Color(peak), t * .55);
+      if (snow) c.set("#f1e6e6");
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  for (let i = 0; i < N; i++) for (let j = 0; j < rows; j++) {
+    const a = i * (rows + 1) + j, b = a + rows + 1;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+}
+const SOUTH = Math.PI * 0.5;   // горы к югу (+Z)
+ridge(3400, 14, 620, SOUTH, 1.45, 3.1, "#4a4f6e", "#8a86a6");
+ridge(2100, 10, 230, SOUTH + .2, 1.1, 7.7, "#3a3a4e", "#5d5468");
+ridge(2600, 8, 90, -SOUTH, 2.6, 11.3, "#3b3a48", "#575163");
+
+// ---------------------------------------------------------------- земля и улицы
+const ground = new THREE.Mesh(new THREE.CircleGeometry(9000, 64),
+  new THREE.MeshLambertMaterial({ color: "#2b2a2e" }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = GROUND; ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------------------------------------------------------------- город
+function windowsTexture() {
+  const c = document.createElement("canvas"); c.width = 256; c.height = 512;
+  const g = c.getContext("2d"), e = document.createElement("canvas"); e.width = 256; e.height = 512;
+  const ge = e.getContext("2d");
+  g.fillStyle = "#6d6a6c"; g.fillRect(0, 0, 256, 512);
+  ge.fillStyle = "#000"; ge.fillRect(0, 0, 256, 512);
+  for (let y = 10; y < 500; y += 22) for (let x = 8; x < 250; x += 20) {
+    g.fillStyle = "#26262e"; g.fillRect(x, y, 13, 14);
+    const r = rand();
+    if (r < 0.36) { ge.fillStyle = r < 0.08 ? "#bcd6ff" : r < 0.2 ? "#ffd59a" : "#ffb466"; ge.fillRect(x, y, 13, 14); }
+  }
+  g.fillStyle = "#3a383b"; g.fillRect(0, 504, 256, 8);   // крыши (полоса внизу)
+  const t1 = new THREE.CanvasTexture(c), t2 = new THREE.CanvasTexture(e);
+  t1.colorSpace = t2.colorSpace = THREE.SRGBColorSpace;
+  return [t1, t2];
+}
+const [facade, lights] = windowsTexture();
+const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+const uv = box.attributes.uv;
+for (let f of [2, 3]) for (let k = 0; k < 6; k++) uv.setXY(f * 6 + k, 0.5, 0.006);  // верх и низ без окон
+const city = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({
+  map: facade, emissiveMap: lights, emissive: "#ffffff", emissiveIntensity: 1.6 }), 3200);
+const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
+let n = 0;
+while (n < city.count) {
+  const r = 70 + Math.pow(rand(), 0.8) * 1900, a = rand() * Math.PI * 2;
+  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  if (Math.abs(x - 34) < 12 && Math.abs(z + 40) < 12) continue;           // место крана
+  if (z > 0 && r > 1500) continue;                                          // предгорья без застройки
+  const cluster = Math.exp(-((x + 520) ** 2 + (z + 180) ** 2) / 2.2e5);     // деловой центр
+  const h = 8 + Math.pow(rand(), 2.4) * 70 + cluster * rand() * 150;
+  const w = 12 + rand() * 22, d = 12 + rand() * 22;
+  q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.round(rand() * 3) * 0.08);
+  m.compose(new THREE.Vector3(x, GROUND + h / 2, z), q, new THREE.Vector3(w, h, d));
+  city.setMatrixAt(n, m);
+  city.setColorAt(n, tint.setHSL(0.06 + rand() * 0.08, 0.12, 0.62 + rand() * 0.3));
+  n++;
+}
+scene.add(city);
+
+// огни улиц
+const lamps = [];
+for (let i = 0; i < 9000; i++) {
+  const r = 50 + Math.pow(rand(), 0.7) * 2200, a = rand() * Math.PI * 2;
+  const x = Math.round(Math.cos(a) * r / 60) * 60 + (rand() - .5) * 4, z = Math.sin(a) * r;
+  lamps.push(i % 2 ? x : Math.cos(a) * r, GROUND + 1.5, i % 2 ? z : Math.round(Math.sin(a) * r / 60) * 60);
+}
+const lg = new THREE.BufferGeometry();
+lg.setAttribute("position", new THREE.Float32BufferAttribute(lamps, 3));
+scene.add(new THREE.Points(lg, new THREE.PointsMaterial({ color: "#ffc27a", size: 2.6, sizeAttenuation: true })));
+
+// ---------------------------------------------------------------- материалы стройки
+function concreteTexture() {
+  const c = document.createElement("canvas"); c.width = c.height = 512;
+  const g = c.getContext("2d"), img = g.createImageData(512, 512);
+  for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
+    const v = 150 + fbm(x / 40, y / 40, 5) * 70 + (hash(x, y) - .5) * 22 - (fbm(x / 140 + 9, y / 140) > .62 ? 28 : 0);
+    const i = (y * 512 + x) * 4;
+    img.data[i] = v; img.data[i + 1] = v * .98; img.data[i + 2] = v * .94; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
+const concreteMap = concreteTexture();
+const concrete = (rx = 1, ry = 1) => {
+  const t = concreteMap.clone(); t.repeat.set(rx, ry); t.needsUpdate = true;
+  return new THREE.MeshStandardMaterial({ map: t, roughness: .95, color: "#d8d2ca" });
+};
+const mat = (color, rough = .8, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+function add(geo, material, x, y, z, ry = 0) {
+  const o = new THREE.Mesh(geo, material); o.position.set(x, y, z); o.rotation.y = ry;
+  o.castShadow = o.receiveShadow = true; scene.add(o); return o;
+}
+const unit = new THREE.BoxGeometry(1, 1, 1);
+function strut(a, b, t, material) {         // балка между двумя точками
+  const v = new THREE.Vector3().subVectors(b, a), o = new THREE.Mesh(unit, material);
+  o.scale.set(t, t, v.length()); o.position.copy(a).addScaledVector(v, .5); o.lookAt(b);
+  o.castShadow = true; scene.add(o); return o;
+}
+
+// ---------------------------------------------------------------- наш этаж
+const HALF = 18, CEIL = 3.6;
+add(new THREE.BoxGeometry(HALF * 2, .3, HALF * 2), concrete(7, 7), 0, -.15, 0);
+add(new THREE.BoxGeometry(HALF * 2, 62, HALF * 2), concrete(6, 14), 0, -31.3, 0);  // нижние этажи
+for (const x of [-15, -6, 6, 15]) for (const z of [-15, -6, 6, 15])
+  add(new THREE.BoxGeometry(.55, CEIL, .55), concrete(.3, 1.2), x, CEIL / 2, z);
+
+// арматура над перекрытием — следующий этаж
+const steel = mat("#5c4a40", .6, .5);
+for (const x of [-15, -6, 6, 15]) for (const z of [-15, -6, 6, 15])
+  for (const dx of [-.18, .18]) for (const dz of [-.18, .18])
+    add(new THREE.CylinderGeometry(.014, .014, 1.6), steel, x + dx, CEIL + .8, z + dz);
+
+// ограждение края: стойки и красно-белая лента
+const red = mat("#c9372c", .6), white = mat("#ece6dc", .6);
+for (let s = -HALF; s <= HALF; s += 3) for (const [x, z] of [[s, -HALF + .3], [s, HALF - .3], [-HALF + .3, s], [HALF - .3, s]])
+  add(new THREE.BoxGeometry(.06, 1.15, .06), steel, x, .57, z);
+for (let s = -HALF; s < HALF; s++) for (const y of [.55, 1.1]) {
+  const mm = (s + y * 2) % 2 ? red : white;
+  for (const [x, z, ry] of [[s + .5, -HALF + .3, 0], [s + .5, HALF - .3, 0], [-HALF + .3, s + .5, Math.PI / 2], [HALF - .3, s + .5, Math.PI / 2]])
+    add(new THREE.BoxGeometry(1, .06, .02), mm, x, y, z, ry);
+}
+
+// недостроенная стена из газоблока со ступенчатым верхом
+const block = new THREE.BoxGeometry(.6, .25, .3), blockMat = mat("#e4ddd2", .95);
+for (let row = 0; row < 9; row++) for (let i = 0; i < 12 - Math.max(0, row - 3); i++)
+  add(block, blockMat, -11 + i * .61 + (row % 2) * .3, .13 + row * .26, 9.5);
+for (let row = 0; row < 6; row++) for (let i = 0; i < 7 - Math.max(0, row - 2); i++)
+  add(block, blockMat, 9.5, .13 + row * .26, -3 + i * .61 + (row % 2) * .3, Math.PI / 2);
+
+// поддоны с кирпичом, газоблоком, мешки
+const wood = mat("#9a7651", .9);
+function pallet(x, z, ry, top, h) {
+  add(new THREE.BoxGeometry(1.2, .14, 1), wood, x, .07, z, ry);
+  add(new THREE.BoxGeometry(1.1, h, .92), top, x, .14 + h / 2, z, ry);
+}
+pallet(4.2, -4.6, .3, mat("#a45a3f", .9), .82);
+pallet(5.6, -3.4, .1, mat("#a45a3f", .9), .62);
+pallet(-4.8, 4.2, -.2, blockMat, 1.0);
+pallet(-3.4, 5.4, .15, blockMat, .75);
+const bag = new THREE.BoxGeometry(.62, .16, .42), bagMat = mat("#bfae8e", .95);
+for (let k = 0; k < 14; k++) add(bag, bagMat, 6.3 + (k % 2) * .44, .08 + Math.floor(k / 2) * .16, 5.6, (k % 2) * .5);
+
+// стол с чертежами и рабочая лампа
+add(new THREE.BoxGeometry(2.2, .05, 1.1), wood, -3.6, .92, -5.4, -.25);
+for (const [dx, dz] of [[-.95, -.45], [.95, -.45], [-.95, .45], [.95, .45]])
+  add(new THREE.BoxGeometry(.06, .9, .06), wood, -3.6 + dx, .45, -5.4 + dz, -.25);
+add(new THREE.BoxGeometry(1.5, .01, .9), mat("#2f5f9e", .7), -3.6, .95, -5.4, -.3);
+add(new THREE.BoxGeometry(.5, .01, .7), mat("#f0ece3", .7), -2.9, .96, -5.2, .05);
+add(new THREE.CylinderGeometry(.05, .05, .9, 12), mat("#e9e3d8", .7), -4.3, .99, -5.7).rotation.z = Math.PI / 2;
+const lampPos = new THREE.Vector3(-7.5, 2.1, -1.5);
+for (const a of [0, 2.1, 4.2]) strut(lampPos.clone().add(new THREE.Vector3(0, -.4, 0)),
+  new THREE.Vector3(lampPos.x + Math.cos(a) * .6, 0, lampPos.z + Math.sin(a) * .6), .03, steel);
+add(new THREE.BoxGeometry(.4, .3, .15), mat("#f2c14e", .5), lampPos.x, lampPos.y, lampPos.z, .7);
+const work = new THREE.PointLight("#ffcf8a", 22, 18, 1.6); work.position.copy(lampPos).add(new THREE.Vector3(.3, 0, .3));
+scene.add(work);
+
+// строительные леса с южной стороны
+const scaf = mat("#8b8f95", .5, .6), plank = mat("#a8834f", .9);
+for (let y = -14; y <= 6; y += 2) for (let x = -16; x < 16; x += 2.5) {
+  const z1 = HALF + .6, z2 = HALF + 1.8;
+  strut(new THREE.Vector3(x, y, z1), new THREE.Vector3(x + 2.5, y, z1), .05, scaf);
+  strut(new THREE.Vector3(x, y, z2), new THREE.Vector3(x + 2.5, y, z2), .05, scaf);
+  strut(new THREE.Vector3(x, y, z1), new THREE.Vector3(x, y, z2), .05, scaf);
+  if (y % 4 === 0) add(new THREE.BoxGeometry(2.45, .05, 1.1), plank, x + 1.25, y + .03, (z1 + z2) / 2);
+}
+for (let x = -16; x <= 16; x += 2.5) for (const z of [HALF + .6, HALF + 1.8])
+  strut(new THREE.Vector3(x, -14, z), new THREE.Vector3(x, 7, z), .05, scaf);
+
+// ---------------------------------------------------------------- башенный кран
+function crane(bx, bz, height, jibDir, jibLen, s = 1) {
+  const yel = mat("#e6a823", .55, .3), t = .09 * s, w = 1.1 * s;
+  const top = GROUND + height, P = (x, y, z) => new THREE.Vector3(bx + x, y, bz + z);
+  for (let y = GROUND; y < top; y += 2.4 * s) {
+    for (const [x0, z0, x1, z1] of [[-w, -w, w, -w], [w, -w, w, w], [w, w, -w, w], [-w, w, -w, -w]]) {
+      strut(P(x0, y, z0), P(x1, y, z1), t, yel);
+      strut(P(x0, y, z0), P(x1, y + 2.4 * s, z1), t * .7, yel);
+    }
+    for (const [x, z] of [[-w, -w], [w, -w], [w, w], [-w, w]]) strut(P(x, y, z), P(x, y + 2.4 * s, z), t * 1.4, yel);
+  }
+  const d = new THREE.Vector3(jibDir[0], 0, jibDir[1]).normalize(), side = new THREE.Vector3(-d.z, 0, d.x);
+  const base = P(0, top, 0);
+  add(new THREE.BoxGeometry(2.6 * s, 2.2 * s, 2.6 * s), mat("#efe9dd", .5), bx, top + 1.1 * s, bz);
+  const at = (k, h, l) => base.clone().addScaledVector(d, k).addScaledVector(side, l).add(new THREE.Vector3(0, h, 0));
+  for (let k = -jibLen * .3; k < jibLen; k += 2.5 * s) {     // стрела и противовесная консоль
+    for (const l of [-.8 * s, .8 * s]) strut(at(k, 2.2 * s, l), at(k + 2.5 * s, 2.2 * s, l), t, yel);
+    strut(at(k, 3.8 * s, 0), at(k + 2.5 * s, 3.8 * s, 0), t, yel);
+    for (const l of [-.8 * s, .8 * s]) strut(at(k, 2.2 * s, l), at(k + 2.5 * s, 3.8 * s, 0), t * .7, yel);
+    strut(at(k, 2.2 * s, -.8 * s), at(k, 2.2 * s, .8 * s), t * .7, yel);
+  }
+  for (const l of [-.9 * s, .9 * s]) strut(at(0, 2.2 * s, l), at(0, 12 * s, 0), t * 1.3, yel);       // оголовок
+  strut(at(0, 12 * s, 0), at(jibLen * .7, 3.8 * s, 0), .03 * s, steel);
+  strut(at(0, 12 * s, 0), at(-jibLen * .3, 3.8 * s, 0), .03 * s, steel);
+  add(new THREE.BoxGeometry(5 * s, 2.4 * s, 2.4 * s), concrete(1, 1), ...at(-jibLen * .27, 1.2 * s, 0).toArray());
+  strut(at(jibLen * .45, 2.2 * s, 0), at(jibLen * .45, -38 * s, 0), .04 * s, steel);                 // трос и крюк
+  add(new THREE.BoxGeometry(.6 * s, .9 * s, .4 * s), mat("#e6a823", .5), ...at(jibLen * .45, -38.4 * s, 0).toArray());
+}
+crane(34, -40, 142, [-1, .55], 58);
+crane(-430, 520, 150, [.6, -1], 56, 1.4);
+
+// ---------------------------------------------------------------- рендер шести граней
+// Базис каждой грани (взгляд, верх) — тот же, что в шейдере просмотра (core/panorama.py).
+const FACES = [[[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]], [[0, 0, 1], [0, 1, 0]],
+               [[0, 0, -1], [0, 1, 0]], [[0, 1, 0], [0, 0, -1]], [[0, -1, 0], [0, 0, 1]]];
+const cam = new THREE.PerspectiveCamera(90, 1, .05, 20000);
+cam.position.set(0, 1.62, 0);
+window.faces = FACES.map(([f, u]) => {
+  cam.up.set(...u); cam.lookAt(cam.position.clone().add(new THREE.Vector3(...f)));
+  renderer.render(scene, cam);
+  return renderer.domElement.toDataURL("image/png");
+});
+window.done = true;
+</script>
+</body></html>
