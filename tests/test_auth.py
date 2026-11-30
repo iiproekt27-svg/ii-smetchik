@@ -13,4 +13,4 @@ def test_password_check(monkeypatch):
 def test_no_built_in_accounts(monkeypatch):
     monkeypatch.delenv("APP_USERS", raising=False)
     assert auth.users() == {}
-    assert not auth.check("teacher", "smeta-rjauak")
+    assert not auth.check("teacher", "any-password")

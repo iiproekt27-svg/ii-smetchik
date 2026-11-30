@@ -23,6 +23,7 @@ from google.genai import errors, types
 from pydantic import ValidationError
 
 from .models import ObjectSpec, Review
+from .openings import link_openings
 from .rates import catalog_text
 
 load_dotenv()
@@ -56,8 +57,12 @@ SYSTEM_EXTRACT = """Ты — опытный инженер-сметчик в К�
   Каждое такое предположение запиши в assumptions.
 - screed=true, если упомянута стяжка или «черновой ремонт», «новостройка без отделки».
   plaster_walls=true, если упомянуты штукатурка/выравнивание стен или голые стены новостройки.
-- Проёмы: двери межкомнатные (door), входная (entrance_door), окна (window), с размерами в метрах
-  и привязкой к помещению (room = точное имя помещения из rooms).
+- Проёмы: двери межкомнатные (door), входная (entrance_door), окна (window), с размерами в метрах.
+  У КАЖДОГО проёма обязательно заполни room — точное имя помещения из rooms: без него проём не вычтется
+  из площади стен. Если однотипные проёмы стоят в разных помещениях, сделай отдельную запись на каждое
+  помещение (count — сколько их там), а не одну общую запись. Если в описании не сказано, где проём,
+  ставь по-типовому: окна — в жилые комнаты и кухню, межкомнатные двери — по одной в каждую комнату,
+  кухню и санузел, входная дверь — в коридор или прихожую; такую привязку запиши в assumptions.
 - Работы, которые не выражаются через поля помещений (электрика, сантехника, демонтаж, вывоз мусора,
   радиаторы, кладка, кровля и т.п.), добавляй в extra_works ТОЛЬКО с кодами из справочника ниже,
   с количеством и пояснением, как оно получено (например «3 розетки на комнату × 4 комнаты»).
@@ -368,7 +373,7 @@ def extract_spec(rates, description: str = "", files: Sequence[Tuple[str, bytes]
     parts.append("Описание объекта от пользователя:\n" + (description.strip() or "(нет текста — используй файлы)"))
     parts.append("Заполни ObjectSpec.")
     contents.append("\n\n".join(parts))
-    return _parse(SYSTEM_EXTRACT.format(catalog=catalog_text(rates)), contents, ObjectSpec)
+    return link_openings(_parse(SYSTEM_EXTRACT.format(catalog=catalog_text(rates)), contents, ObjectSpec))
 
 
 def refine_spec(rates, spec: ObjectSpec, questions: List[str], answers: str) -> ObjectSpec:
@@ -377,7 +382,7 @@ def refine_spec(rates, spec: ObjectSpec, questions: List[str], answers: str) -> 
             + "\n\nОтветы заказчика:\n" + answers.strip()
             + "\n\nОбнови ObjectSpec с учётом ответов. Сохрани всё, что ответы не затрагивают. "
               "Убери из assumptions допущения, которые ответы сняли.")
-    return _parse(SYSTEM_EXTRACT.format(catalog=catalog_text(rates)), [text], ObjectSpec)
+    return link_openings(_parse(SYSTEM_EXTRACT.format(catalog=catalog_text(rates)), [text], ObjectSpec))
 
 
 def review(rates, spec: ObjectSpec, qty_records: list, summary: list) -> Review:

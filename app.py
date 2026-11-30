@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from core import calculate, load_rates
 from core import ai
@@ -19,12 +20,14 @@ from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
 from core.glass_tabs import glass_tabs
 from core.glass_theme import glass_theme
+from core.home import TABS, show_navigation
+from core.model3d import render_html, scene_data
 from core.rates import RU_HEADERS
 from core.ru_ui import russify
 from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
                          Room)
 
-st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide",
+st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide", initial_sidebar_state="expanded",
                    menu_items={"About": "ИИ-сметчик — ведомость объёмов работ и предварительная смета "
                                         "по описанию объекта или чертежу. Команда Ctrl+C Ctrl+V, РПЗС 25-7."})
 russify()
@@ -117,14 +120,15 @@ with st.sidebar:
     with st.expander("Справочник расценок"):
         st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
 
-st.title("📐 ИИ-сметчик")
-st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
-           "Каждая строка показывает, откуда взялось число.")
+# ---------------------------------------------------------------- верхние кнопки и главный экран
+show_navigation(len(rates))
 
-tab_in, tab_obj, tab_est, tab_ai = st.tabs([":material/upload_file: 1. Исходные данные",
-                                            ":material/home_work: 2. Объект",
-                                            ":material/receipt_long: 3. Ведомость и смета",
-                                            ":material/fact_check: 4. ИИ-проверка"])
+workspace = st.container(key="workspace")
+workspace.title("📐 ИИ-сметчик")
+workspace.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
+                  "Каждая строка показывает, откуда взялось число.")
+
+tab_in, tab_obj, tab_est, tab_3d, tab_ai = workspace.tabs(TABS, key="tab", on_change="rerun")
 
 # ---------------------------------------------------------------- 1. ввод
 with tab_in:
@@ -160,8 +164,7 @@ with tab_in:
             merged.assumptions += s.assumptions
         return merged
 
-    b1, b2 = st.columns(2)
-    if b1.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
+    if st.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
         try:
             dxf = dxf_specs()
             others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
@@ -177,17 +180,6 @@ with tab_in:
             st.error(str(e))
         except Exception as e:  # noqa: BLE001
             st.error(f"Ошибка чтения: {e}")
-    if b2.button("📏 Только DXF, без ИИ", use_container_width=True):
-        try:
-            dxf = dxf_specs()
-            if dxf is None:
-                st.error("Загрузите DXF или отметьте пример чертежа")
-            else:
-                set_spec(dxf)
-                st.success(f"Из DXF: помещений {len(dxf.rooms)}, проёмов {len(dxf.openings)}. "
-                           "Отделку задайте на вкладке «2. Объект».")
-        except Exception as e:  # noqa: BLE001
-            st.error(f"Не удалось прочитать DXF: {e}")
     if st.button("Начать с пустого объекта (ручной ввод)"):
         set_spec(ObjectSpec(ceiling_height=ceiling))
 
@@ -368,7 +360,27 @@ with tab_est:
         d2.download_button("⬇️ PDF", to_pdf(spec.object_name, est, expl), file_name="Смета.pdf",
                            mime="application/pdf", use_container_width=True)
 
-# ---------------------------------------------------------------- 4. ИИ-проверка
+# ---------------------------------------------------------------- 4. 3D-модель
+with tab_3d:
+    if spec is None or not spec.rooms:
+        st.info("Сначала задайте помещения на вкладке «2. Объект».")
+    else:
+        scene = scene_data(spec, qty_df, rates, est.rooms if est is not None else None)
+        if not scene["rooms"]:
+            st.warning("У помещений нет размеров или площади — строить нечего.")
+        else:
+            st.caption("Модель строится по данным вкладки «2. Объект» и пересчитывается вместе со сметой. "
+                       "Наведите курсор на пол, стену, потолок или проём — появятся размеры, площадь, отделка, "
+                       "работы из ведомости и их стоимость. Размеры и площади точные, а взаимное расположение "
+                       "помещений и место проёмов на стенах — условные: в исходных данных их нет.")
+            components.html(render_html(scene, 620), height=630)
+            if scene["skipped"]:
+                st.caption("Не показаны (нет размеров): " + ", ".join(scene["skipped"]))
+            free = [o for o in spec.openings if not o.room]
+            if free:
+                st.caption(f"Проёмов без привязки к помещению: {sum(o.count for o in free)} — на модели не показаны.")
+
+# ---------------------------------------------------------------- 5. ИИ-проверка
 with tab_ai:
     if spec is None or qty_df is None or qty_df.empty:
         st.info("Сначала получите ведомость.")

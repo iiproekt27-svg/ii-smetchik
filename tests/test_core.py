@@ -337,3 +337,17 @@ def test_groq_skips_pdf(monkeypatch):
     monkeypatch.setattr(ai, "_groq_client", lambda: _fake_groq("{}", []))
     with pytest.raises(ai.AIUnavailable, match="PDF"):
         ai.extract_spec(RATES, "квартира", [("plan.pdf", b"%PDF-1.4")])
+
+
+def test_dxf_old_encoding_and_room_numbers(tmp_path):
+    """R2000 пишет кириллицу как \\U+XXXX; номер комнаты в подписи не путается с площадью."""
+    import ezdxf
+    doc = ezdxf.new("R2000")
+    msp = doc.modelspace()
+    for i, (x, label) in enumerate([(0, "Спальня 1"), (5, "Спальня 2"), (10, "Гостиная 21,5 м2")]):
+        msp.add_lwpolyline([(x, 0), (x + 4, 0), (x + 4, 4), (x, 4)], close=True, dxfattribs={"layer": "ROOMS"})
+        msp.add_text(label, dxfattribs={"height": 0.2}).set_placement((x + 1, 2))
+    path = tmp_path / "old.dxf"
+    doc.saveas(path)
+    assert "\\U+" in path.read_text(errors="ignore")  # кириллица действительно закодирована
+    assert [r.name for r in read_dxf(path).rooms] == ["Спальня 1", "Спальня 2", "Гостиная"]
