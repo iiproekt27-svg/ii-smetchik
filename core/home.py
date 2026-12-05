@@ -13,16 +13,22 @@ from core.brand import MARK, NAME, TAGLINE
 from core.dxf_reader import read_dxf
 from core.estimate import EstimateParams
 from core.panorama import panorama_html
+from core.persist import logout
 from core.style import HIDE_SIDEBAR_CSS
+
+HIDE_RATES_CSS = ".st-key-rates_page { display: none !important; }"
+RATES_CSS = HIDE_SIDEBAR_CSS + ".st-key-workspace { display: none !important; }"
 
 TABS = [":material/upload_file: 1. Исходные данные",
         ":material/home_work: 2. Объект",
         ":material/receipt_long: 3. Ведомость и смета",
         ":material/view_in_ar: 4. 3D-модель",
-        ":material/fact_check: 5. ИИ-проверка"]
-TAB_INPUT, TAB_OBJECT, TAB_ESTIMATE, TAB_3D, TAB_AI = TABS
+        ":material/fact_check: 5. ИИ-проверка",
+        ":material/history: 6. История"]
+TAB_INPUT, TAB_OBJECT, TAB_ESTIMATE, TAB_3D, TAB_AI, TAB_HISTORY = TABS
 
-NAV = (("home", "Главная"), ("app", "Смета"), ("params", "Параметры"), ("model", "3D-модель"))
+NAV = (("home", "Главная"), ("app", "Смета"), ("model", "3D-модель"), ("rates", "Расценки"),
+       ("history", "История"), ("params", "Параметры"))
 
 SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "квартира_2к.dxf"
 # отделка для примера на главной: (пол, стены, мокрая зона)
@@ -104,21 +110,25 @@ def go(page: str, tab: str | None = None) -> None:
 def _open(item: str) -> None:
     if item == "model":
         go("app", TAB_3D)
+    elif item == "history":
+        go("app", TAB_HISTORY)
     elif item == "app":
-        # из 3D-модели кнопка «Смета» возвращает к вводу данных
-        go("app", TAB_INPUT if st.session_state.get("tab") == TAB_3D else None)
+        # из 3D-модели и истории кнопка «Смета» возвращает к вводу данных
+        go("app", TAB_INPUT if st.session_state.get("tab") in (TAB_3D, TAB_HISTORY) else None)
     else:
         go(item)
 
 
 def _active() -> str:
     ss = st.session_state
-    return "model" if ss.page == "app" and ss.get("tab") == TAB_3D else ss.page
+    if ss.page == "app" and ss.get("tab") in (TAB_3D, TAB_HISTORY):
+        return "model" if ss.tab == TAB_3D else "history"
+    return ss.page
 
 
 def _header() -> None:
     with st.container(key="header"):
-        brand, nav, user = st.columns([2.6, 4.2, 2.2], vertical_alignment="center")
+        brand, nav, user = st.columns([2.3, 5.4, 1.6], vertical_alignment="center")
         with brand:
             st.html(f'<div class="brand">{MARK}<b>{NAME}</b><span>{TAGLINE}</span></div>')
         with nav, st.container(key="nav", horizontal=True, horizontal_alignment="center", gap="xsmall"):
@@ -132,7 +142,7 @@ def _header() -> None:
                                     vertical_alignment="center"):
                 st.html(f'<span class="user">{escape(login)}</span>', width="content")
                 if st.button("Выйти", key="logout_top"):
-                    st.session_state.clear()
+                    logout()
                     st.rerun()
 
 
@@ -194,7 +204,9 @@ def _home(prices: int) -> None:
 def show_navigation(prices: int) -> None:
     """Шапка и главная страница. Вызывается после боковой панели и до рабочей области."""
     page = st.session_state.setdefault("page", "home")
-    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS}.get(page, "")
+    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS, "rates": RATES_CSS}.get(page, "")
+    if page != "rates":
+        extra += HIDE_RATES_CSS
     st.html(f"<style>{extra}</style>")
     _header()
     # блок создаётся всегда, чтобы виджеты рабочей области не пересоздавались при переходах

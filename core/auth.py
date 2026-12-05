@@ -49,7 +49,8 @@ def require_login() -> None:
         with st.sidebar:
             st.caption(f"Вы вошли как **{ss.auth_user}**")
             if st.button("Выйти", key="logout"):
-                ss.clear()
+                from core.persist import logout
+                logout()
                 st.rerun()
         return
 
