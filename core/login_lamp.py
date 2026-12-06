@@ -1,8 +1,7 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
-Шнурок можно тянуть в любую сторону, он пружинит обратно. Потянуть (или нажать) включает или выключает
-лампу: комната подсвечивается, лампа гудит и появляется карточка входа. При каждом включении и выключении
-свет берёт новый цвет.
+Шнурок тянется в любую сторону и пружинит обратно. Потянуть (или нажать) включает или выключает лампу:
+комната подсвечивается, лампа гудит и появляется карточка входа. При каждом щелчке свет берёт новый цвет.
 Здесь только оформление: проверка логина остаётся в core/auth.py.
 Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
 """
@@ -56,6 +55,7 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] * { background-color: transparent; }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] button { color: rgba(255, 255, 255, .75); }
 [data-testid="stForm"] [data-testid="InputInstructions"] { color: rgba(255, 255, 255, .6); }
+[data-testid="stAlertContainer"] { background: rgba(207, 45, 86, .16); border: 1px solid rgba(255, 120, 140, .35); }
 [data-testid="stAlertContainer"], [data-testid="stAlertContainer"] p { color: #ffd9d4; }
 [data-testid="stHeader"] button { color: #f2f5f1; }
 .lamp-head .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; color: #f2f5f1; }
@@ -112,9 +112,9 @@ _LAMP = """
   body.on .glow, body.on .cone, body.on .bulb-on { opacity: 1; }
   body.on .glow { animation: flicker .5s ease 1; }
   @keyframes flicker { 0% {opacity:0} 20% {opacity:1} 30% {opacity:.3} 45% {opacity:1} 55% {opacity:.6} 100% {opacity:1} }
-  #knob { cursor: grab; touch-action: none; }
-  body.drag, body.drag #knob { cursor: grabbing; }
-  .bulb-on, .glow stop, .cone stop { transition: fill .5s ease, stop-color .5s ease; }
+  #cord { cursor: grab; touch-action: none; }
+  body.drag, body.drag #cord { cursor: grabbing; }
+  body.drag .hint { opacity: 0; }
   .hint { position: absolute; left: 0; top: 0; padding: 6px 10px; border-radius: 8px;
           background: rgba(20, 24, 21, .92); border: 1px solid rgba(255,255,255,.14);
           color: #e8ece7; font-size: 13px; white-space: nowrap; pointer-events: none;
@@ -163,17 +163,17 @@ _LAMP = """
     <ellipse class="bulb-on" cx="175" cy="168" rx="50" ry="7" style="fill: rgb(var(--c))"/>
     <ellipse cx="175" cy="74" rx="12" ry="5" fill="url(#brass)"/>
   </g>
-  <!-- шнурок: крепится к краю плафона, тянется в любую сторону и пружинит обратно -->
-  <circle cx="208" cy="173" r="3.5" fill="url(#brass)"/>
-  <path id="rope" d="M208 173 L208 268" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
-  <g id="knob">
-    <circle id="hit" cx="208" cy="275" r="22" fill="transparent"/>
-    <path id="bead" d="M208 268 m-5 0 a5 5 0 0 1 10 0 l-1.5 12 a3.5 3.5 0 0 1 -7 0 z" fill="url(#brass)"/>
+  <!-- шнурок -->
+  <!-- верх шнурка закреплён под плафоном, бусину можно тянуть в любую сторону -->
+  <path id="cordLine" d="M218 166 L218 262" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <g id="cord">
+    <circle id="grip" cx="218" cy="268" r="24" fill="transparent"/>
+    <circle id="bead" cx="218" cy="268" r="7" fill="url(#brass)"/>
   </g>
 </svg>
 <script>
 (function () {
-  var body = document.body;
+  var body = document.body, cord = document.getElementById("cord");
   var hint = document.getElementById("hint"), svg = document.querySelector("svg");
   var parentBody = null;
   try { parentBody = window.parent.document.body; } catch (e) {}
@@ -207,70 +207,79 @@ _LAMP = """
   function place() {
     var r = svg.getBoundingClientRect(), k = Math.min(r.width / 400, r.height / 420);
     var ox = r.left + (r.width - 400 * k) / 2, oy = r.top + (r.height - 420 * k) / 2;
-    hint.style.left = (ox + 228 * k) + "px";
-    hint.style.top = (oy + 276 * k - hint.offsetHeight / 2) + "px";
+    hint.style.left = (ox + 236 * k) + "px";
+    hint.style.top = (oy + 268 * k - hint.offsetHeight / 2) + "px";
   }
   window.addEventListener("resize", place);
   place();
 
   function toggle() { var on = !body.classList.contains("on"); nextColor(); apply(on); hum(on); }
 
-  // ---- шнурок: простая физика пружины, тянется во все стороны ----
-  var AX = 208, AY = 173, L = 100;                 // точка крепления и длина в покое
-  var x = AX, y = AY + L, vx = 0, vy = 0, dragging = false, moved = 0, sx = 0, sy = 0, pullMax = 0;
-  var rope = document.getElementById("rope"), knob = document.getElementById("knob");
-  function toSvg(e) {
-    var pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
-    return pt.matrixTransform(svg.getScreenCTM().inverse());
-  }
-  function clampPos(px, py) {
-    var dx = px - AX, dy = py - AY, d = Math.hypot(dx, dy), max = L + 90;
-    if (d > max) { px = AX + dx / d * max; py = AY + dy / d * max; }
-    return [Math.max(10, Math.min(390, px)), Math.max(AY + 10, Math.min(410, py))];
-  }
-  function draw() {
-    var dx = x - AX, dy = y - AY, d = Math.hypot(dx, dy) || 1;
-    var slack = Math.max(0, L - d) * 0.6;           // шнурок провисает, когда короче длины
-    var mx = (AX + x) / 2 - vx * 1.2 + (dy / d) * slack * (dx >= 0 ? 1 : -1) * 0.3;
-    var my = (AY + y) / 2 + slack - vy * 0.4;
-    rope.setAttribute("d", "M" + AX + " " + AY + " Q" + mx.toFixed(1) + " " + my.toFixed(1) + " " + x.toFixed(1) + " " + y.toFixed(1));
-    var ang = Math.atan2(dx, dy) * -180 / Math.PI;
-    knob.setAttribute("transform", "translate(" + (x - AX).toFixed(1) + " " + (y - AY - L).toFixed(1) + ") rotate(" + ang.toFixed(1) + " " + AX + " " + (AY + L) + ")");
-  }
-  function step() {
-    if (!dragging) {
-      // пружина к точке покоя + затухание
-      var k = 0.09, damp = 0.86;
-      vx = (vx + (AX - x) * k) * damp;
-      vy = (vy + (AY + L - y) * k) * damp;
-      x += vx; y += vy;
-    }
-    draw();
-    requestAnimationFrame(step);
-  }
-  knob.addEventListener("pointerdown", function (e) {
-    dragging = true; moved = 0; pullMax = 0; body.classList.add("drag");
-    var p = toSvg(e); sx = p.x; sy = p.y;
-    knob.setPointerCapture(e.pointerId);
-  });
-  knob.addEventListener("pointermove", function (e) {
-    if (!dragging) return;
-    var p = toSvg(e), c = clampPos(p.x, p.y);
-    vx = c[0] - x; vy = c[1] - y; x = c[0]; y = c[1];
-    moved = Math.max(moved, Math.hypot(p.x - sx, p.y - sy));
-    pullMax = Math.max(pullMax, Math.hypot(x - AX, y - AY) - L);
-  });
-  function release() {
-    if (!dragging) return;
-    dragging = false; body.classList.remove("drag");
-    if (moved < 4) { vy = 9; toggle(); }            // простой клик: дёрнуть вниз
-    else if (pullMax > 18) toggle();                // потянули достаточно сильно в любую сторону
-  }
-  knob.addEventListener("pointerup", release);
-  knob.addEventListener("pointercancel", release);
-  requestAnimationFrame(step);
+  // Шнурок-резинка: верх закреплён, бусину тянут в любую сторону; чем дальше, тем туже.
+  // Отпустили — бусина пружиной возвращается и покачивается. Потянули заметно или нажали — свет переключается.
+  var line = document.getElementById("cordLine"), bead = document.getElementById("bead"),
+      grip = document.getElementById("grip");
+  var AX = 218, AY = 166, RX = 218, RY = 268;     // точка крепления и место покоя бусины
+  var MAX = 120, TOGGLE = 26;                       // предел растяжения и порог переключения (в единицах рисунка)
+  var x = RX, y = RY, vx = 0, vy = 0, drag = null, pulled = 0, raf = null, last = 0;
 
-  // ---- цвет: при каждом включении и выключении берётся новый ----
+  function draw() {
+    // при движении шнурок слегка выгибается против скорости — видно, что он упругий
+    var mx = (AX + x) / 2 - vx * 0.012, my = (AY + y) / 2 - vy * 0.012;
+    line.setAttribute("d", "M" + AX + " " + AY + " Q" + mx.toFixed(1) + " " + my.toFixed(1) + " " +
+                      x.toFixed(1) + " " + (y - 6).toFixed(1));
+    bead.setAttribute("cx", x.toFixed(1)); bead.setAttribute("cy", y.toFixed(1));
+    grip.setAttribute("cx", x.toFixed(1)); grip.setAttribute("cy", y.toFixed(1));
+  }
+  function toSvg(e) {
+    var p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+    return p.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function follow(e) {
+    var p = toSvg(e), dx = p.x - drag.ox - RX, dy = p.y - drag.oy - RY, d = Math.hypot(dx, dy);
+    var k = d ? MAX * Math.tanh(d / MAX) / d : 0;   // мягкий предел, как у резинки
+    var nx = RX + dx * k, ny = RY + dy * k;
+    var now = performance.now(), dt = Math.max(8, now - last) / 1000;
+    vx = (nx - x) / dt; vy = (ny - y) / dt; last = now;
+    x = Math.min(392, Math.max(8, nx)); y = Math.min(412, Math.max(AY + 12, ny));
+    pulled = Math.max(pulled, Math.hypot(x - RX, y - RY));
+    draw();
+  }
+  function spring(t) {
+    var dt = Math.min(0.032, (t - (spring.t || t)) / 1000 || 0.016); spring.t = t;
+    var ax = -170 * (x - RX) - 7 * vx, ay = -170 * (y - RY) - 7 * vy;
+    vx += ax * dt; vy += ay * dt; x += vx * dt; y += vy * dt;
+    draw();
+    if (Math.hypot(x - RX, y - RY) < 0.05 && Math.hypot(vx, vy) < 0.5) {
+      x = RX; y = RY; vx = vy = 0; draw(); raf = null; spring.t = 0; return;
+    }
+    raf = requestAnimationFrame(spring);
+  }
+  function letGo() {
+    if (!raf) { spring.t = 0; raf = requestAnimationFrame(spring); }
+  }
+
+  cord.addEventListener("pointerdown", function (e) {
+    if (raf) { cancelAnimationFrame(raf); raf = null; }
+    var p = toSvg(e);
+    drag = { ox: p.x - x, oy: p.y - y }; pulled = 0; last = performance.now();
+    body.classList.add("drag");
+    cord.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  cord.addEventListener("pointermove", function (e) { if (drag) follow(e); });
+  function release() {
+    if (!drag) return;
+    drag = null; body.classList.remove("drag");
+    if (pulled < 4) vy += 260;            // простое нажатие — короткий рывок вниз
+    if (pulled < 4 || pulled > TOGGLE) toggle();
+    letGo();
+  }
+  cord.addEventListener("pointerup", release);
+  cord.addEventListener("pointercancel", release);
+  draw();
+
+  // Цвет: при каждом включении и выключении берётся новый, не такой же, как был.
   var colors = COLORS, ci = 0;
   try { ci = (parseInt(store && store.getItem("lampColor"), 10) || 0) % colors.length; } catch (e) {}
   function setColor(i) {
