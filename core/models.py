@@ -38,6 +38,10 @@ class Room(BaseModel):
     screed: bool = Field(False, description="Нужна стяжка пола")
     plaster_walls: bool = Field(False, description="Нужна штукатурка стен по маякам")
     source: str = Field("", description="Откуда взяты данные: цитата из описания, лист чертежа и т.п.")
+    x: Optional[float] = Field(None, description="Положение на плане (техпаспорт, чертёж): расстояние от левого "
+                                                 "края плана до левой стены помещения, м. Пусто — неизвестно")
+    y: Optional[float] = Field(None, description="Положение на плане: расстояние от верхнего края плана до "
+                                                 "верхней стены помещения, м. Пусто — неизвестно")
 
 
 class Opening(BaseModel):

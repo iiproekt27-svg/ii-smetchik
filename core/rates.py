@@ -1,6 +1,7 @@
 """Справочник расценок (CSV/Excel)."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -41,3 +42,54 @@ def catalog_text(rates: pd.DataFrame) -> str:
     """Компактный справочник для промпта ИИ."""
     lines = [f"{r.code} | {r.section} | {r.name} | {r.unit}" for r in rates.itertuples()]
     return "\n".join(lines)
+
+
+URL_RE = re.compile(r"https?://[^\s;,)«»]+")
+DATE_RE = re.compile(r"\b(\d{2})\.(\d{2})\.(20\d{2})\b")
+
+
+def first_url(text: str) -> str | None:
+    m = URL_RE.search(str(text or ""))
+    return m.group(0) if m else None
+
+
+def source_note(text: str) -> str:
+    """Источник без ссылок: «Kaspi, медиана поиска «ламинат» (21.11.2026); ×1,05 на подрезку»."""
+    t = URL_RE.sub("", str(text or ""))
+    t = re.sub(r":\s*(;|$)", r"\1", t)
+    return re.sub(r"\s{2,}", " ", t).strip(" ;:")
+
+
+def checked_on(row) -> str:
+    """Самая поздняя дата проверки цены из текста источников (ДД.ММ.ГГГГ), иначе пусто."""
+    dates = [(int(y), int(m), int(d)) for s in (row["source_work"], row["source_material"])
+             for d, m, y in DATE_RE.findall(str(s))]
+    if not dates:
+        return ""
+    y, m, d = max(dates)
+    return f"{d:02d}.{m:02d}.{y}"
+
+
+def reliability(note: str) -> str:
+    note = str(note or "").strip()
+    return {"": "источник", "оценка": "оценка"}.get(note, note)
+
+
+def apply_overrides(rates: pd.DataFrame, overrides: dict | None) -> pd.DataFrame:
+    """Свои цены пользователя поверх справочника: {код: {"price_work": …, "price_material": …}}."""
+    out = rates.copy()
+    out["user_price"] = False
+    for code, vals in (overrides or {}).items():
+        if code not in out.index:
+            continue
+        for col in ("price_work", "price_material"):
+            if col in vals and vals[col] is not None:
+                out.loc[code, col] = float(vals[col])
+        out.loc[code, "user_price"] = True
+    return out
+
+
+def material_query(row) -> str:
+    """Что искать в магазине для этой расценки: запрос Kaspi из источника или само наименование."""
+    m = re.search(r"«([^»]+)»", str(row.get("source_material", "")))
+    return m.group(1) if m else str(row.get("name", ""))

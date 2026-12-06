@@ -79,6 +79,22 @@ def _scale(doc, raw_polys: List[List[Pt]]) -> Tuple[float, str]:
     return 1.0, "Единицы чертежа не заданы: приняты метры"
 
 
+def _place_on_plan(rooms: List[Room], polys: List[Tuple[str, List[Pt]]]) -> None:
+    """Положение помещений на плане, как на чертеже: X — от левого края, Y — от верхнего края, м.
+    У прямоугольных контуров заполняются и длина (по горизонтали чертежа) с шириной (по вертикали)."""
+    if not polys:
+        return
+    left = min(x for _, p in polys for x, _ in p)
+    top = max(y for _, p in polys for _, y in p)
+    for room, (_, pts) in zip(rooms, polys):
+        xs, ys = [x for x, _ in pts], [y for _, y in pts]
+        bw, bh = max(xs) - min(xs), max(ys) - min(ys)
+        room.x, room.y = round(min(xs) - left, 3), round(top - max(ys), 3)
+        corners = {(round(x, 3), round(y, 3)) for x, y in pts}
+        if len(corners) == 4 and abs(bw * bh - _area(pts)) <= 0.01 * bw * bh:
+            room.length, room.width = round(bw, 3), round(bh, 3)
+
+
 def read_dxf(path, ceiling_height: float = 2.7, door_height: float = 2.1, window_height: float = 1.5) -> ObjectSpec:
     doc = ezdxf.readfile(path)
     msp = doc.modelspace()
@@ -113,6 +129,7 @@ def read_dxf(path, ceiling_height: float = 2.7, door_height: float = 2.1, window
         rooms.append(Room(name=name, area=round(a, 2), perimeter=round(_perimeter(pm), 2),
                           source=f"DXF: слой «{e.dxf.layer}», контур №{i}"))
         polys_m.append((name, pm))
+    _place_on_plan(rooms, polys_m)
 
     openings: List[Opening] = []
     for ins in msp.query("INSERT"):

@@ -8,3 +8,4 @@ __pycache__/
 синтетический_опрос/
 docs/*.docx
 docs/*.pdf
+.state/
