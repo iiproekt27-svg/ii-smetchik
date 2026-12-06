@@ -4,7 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from core import calculate, home, load_rates, style
+from core import calculate, home, load_rates, style, validation
 from core.home import TAB_3D, TAB_INPUT
 from tests.test_core import sample_spec
 
@@ -20,7 +20,9 @@ def test_app_roundtrip():
     at.run()
     assert not at.exception
     rebuilt = at.session_state["spec_current"]
-    assert rebuilt.rooms == spec.rooms
+    # площадь и периметр дописываются по длине и ширине, остальное — как было
+    assert rebuilt.rooms == validation.autofill(spec.rooms, spec.rooms)[0]
+    assert all(r.area and r.perimeter for r in rebuilt.rooms if r.length and r.width)
     assert rebuilt.openings == spec.openings
     assert rebuilt.extra_works == spec.extra_works
     _, est, _ = calculate(spec, load_rates())
@@ -48,7 +50,14 @@ def test_navigation_keeps_data():
 
 def test_styles_survive_html_sanitizer():
     """Если в тексте <style> есть «<» перед буквой, st.html молча выбрасывает весь блок стилей."""
-    assert not re.search(r"<[/\w]", style.CSS + home.HOME_CSS)
+    assert not re.search(r"<[/\w]", style.CSS + home.HOME_CSS + home.ROOM_CSS)
+
+
+def test_room_background():
+    from core import room_view
+    assert (Path(APP).parent / "static" / room_view.PHOTO).stat().st_size > 100_000
+    html = room_view.room_html()
+    assert "__CFG__" not in html and '"photo": "room.jpg"' in html and "loseContext" in html
 
 
 def test_panorama_files_and_html():

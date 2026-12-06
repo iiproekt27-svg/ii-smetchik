@@ -14,6 +14,7 @@ from core.dxf_reader import read_dxf
 from core.estimate import EstimateParams
 from core.panorama import panorama_html
 from core.persist import logout
+from core.room_view import room_html
 from core.style import HIDE_SIDEBAR_CSS
 
 HIDE_RATES_CSS = ".st-key-rates_page { display: none !important; }"
@@ -102,6 +103,59 @@ html, body { background: #151620; }
 .st-key-header, .st-key-features, .legal, .brand span { border-color: rgba(251, 250, 246, .22); }
 .st-key-nav [data-testid="stBaseButton-tertiary"], .st-key-nav [data-testid="stBaseButton-tertiary"] p {
   color: #fbfaf6;
+}
+"""
+
+
+# Раздел «Смета» (и «Параметры» — та же страница с боковой панелью): живое фото гостиной позади содержимого.
+# Общей панели нет: надписи и кнопки лежат прямо на фото.
+ROOM_CSS = """
+html, body { background: #ecebe6; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {
+  background: transparent !important;
+}
+[data-testid="stMainBlockContainer"] {
+  position: relative; z-index: 1;
+}
+/* надписи на фото лежат на светлых плашках по размеру текста — чётко, без размытого ореола */
+[data-testid="stMainBlockContainer"] :is(h1, h2, h3) {
+  display: inline-block; padding: .08em .4em .12em; margin-left: -.4em; border-radius: 4px;
+  background: rgba(250, 250, 247, .82);
+}
+[data-testid="stMainBlockContainer"] :is([data-testid="stCaptionContainer"] p, [data-testid="stWidgetLabel"] p,
+  [data-testid="stCheckbox"] p, .user) {
+  display: inline; padding: .12em .35em; border-radius: 4px; line-height: 1.9;
+  background: rgba(250, 250, 247, .9); -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+[data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tablist"] {
+  padding: 0 6px; border-radius: 4px; background: rgba(250, 250, 247, .78);
+}
+[data-testid="stMainBlockContainer"] .brand {
+  padding: 4px 10px 4px 4px; margin-left: -4px; border-radius: 4px; background: rgba(250, 250, 247, .78);
+  width: fit-content;
+}
+/* карточки и поля полупрозрачные, серые пояснения темнее */
+[data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"] p { color: #26251e; font-weight: 500; }
+[data-testid="stMainBlockContainer"] .user, [data-testid="stMainBlockContainer"] .brand span { color: #3b3a33; }
+[data-testid="stMetric"], [data-testid="stFileUploaderDropzone"], [data-testid="stTextAreaRootElement"],
+[data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"], [data-testid="stExpander"] details {
+  background: rgba(247, 247, 244, .55) !important;
+}
+[data-testid="stMainBlockContainer"] [data-testid="stBaseButton-secondary"] { background: rgba(247, 247, 244, .7); }
+/* разделы вверху: чёткий тёмный текст на светлой подложке, без ореола */
+[data-testid="stMainBlockContainer"] .st-key-nav button { background: rgba(250, 250, 247, .78); }
+[data-testid="stMainBlockContainer"] .st-key-nav [data-testid="stBaseButton-secondary"] {
+  background: #fafaf7; border-color: rgba(38, 37, 30, .28);
+}
+[data-testid="stMainBlockContainer"] .st-key-nav p { color: #26251e; }
+[data-testid="stMainBlockContainer"] .st-key-header, [data-testid="stTabs"] [role="tablist"] {
+  border-color: rgba(38, 37, 30, .18);
+}
+@media (max-width: 1100px) { [data-testid="stMainBlockContainer"] .user { display: none !important; } }
+.st-key-room { position: fixed !important; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
+.st-key-room iframe {
+  position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; height: 100lvh !important;
+  border: 0; pointer-events: none;
 }
 """
 
@@ -209,7 +263,8 @@ def _home(prices: int) -> None:
 def show_navigation(prices: int) -> None:
     """Шапка и главная страница. Вызывается после боковой панели и до рабочей области."""
     page = st.session_state.setdefault("page", "home")
-    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS, "rates": RATES_CSS}.get(page, "")
+    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS + ROOM_CSS, "params": ROOM_CSS,
+             "rates": RATES_CSS}.get(page, "")
     if page != "rates":
         extra += HIDE_RATES_CSS
     st.html(f"<style>{extra}</style>")
@@ -221,3 +276,6 @@ def show_navigation(prices: int) -> None:
             with st.container(key="pano"):
                 st.iframe(panorama_html(), height=1)
             _home(prices)
+    elif page in ("app", "params"):
+        with home, st.container(key="room"):
+            st.iframe(room_html(), height=1)

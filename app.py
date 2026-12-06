@@ -4,30 +4,73 @@
 """
 from __future__ import annotations
 
+import importlib
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from core import calculate, load_rates
-from core import ai, history, persist, rates_page
-from core.actions import ALL_ROOMS, current_spec, go_to, on_model3d, open_version, reset_layout, set_spec
-from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, review
-from core.auth import require_login
-from core.brand import ICON, NAME, TAGLINE
-from core.dxf_reader import read_dxf
-from core.estimate import EstimateParams
-from core.export import to_excel, to_pdf
-from core.home import TABS, show_navigation
-from core.model3d import model_view, scene_data
-from core.passport import parse_explication
-from core.quantities import room_geometry
-from core.rates import apply_overrides
-from core.ru_ui import russify
-from core.style import apply_style
-from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
-                         Room)
+
+def _fresh_core() -> None:
+    """После обновления кода на сервере в памяти может остаться старая версия модулей core (например, старый
+    core/rates.py без новых функций) — тогда новый core/rates_page.py падает с ImportError. Выгружаем все
+    модули core, чтобы следующий import прочитал файлы с диска заново."""
+    for name in [m for m in sys.modules if m == "core" or m.startswith("core.")]:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+
+
+def _core_is_stale() -> bool:
+    """Файлы core на диске новее, чем загруженные в память модули (код обновили, а сервер не перезапускали)."""
+    loaded = sys.modules.get("core")
+    if loaded is None:
+        return False
+    newest = max((p.stat().st_mtime for p in (Path(__file__).parent / "core").rglob("*.py")), default=0.0)
+    # время файла «из будущего» (часы сервера сбиты) не считаем: иначе модули перезагружались бы каждый раз
+    return getattr(loaded, "LOADED_AT", 0.0) < newest <= time.time()
+
+
+if _core_is_stale():
+    _fresh_core()
+
+for _attempt in range(2):
+    try:
+        from core import calculate, load_rates
+        from core import ai, feedback, history, persist, rates_page, review_text, validation
+        from core.actions import (ALL_ROOMS, current_spec, go_to, on_model3d, open_version, reset_layout,
+                                  set_spec, start_empty)
+        from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, review
+        from core.auth import require_login
+        from core.brand import ICON, NAME, TAGLINE
+        from core.dxf_reader import read_dxf
+        from core.estimate import EstimateParams
+        from core.export import to_excel, to_pdf
+        from core.home import TAB_3D, TAB_ESTIMATE, TAB_OBJECT, TABS, show_navigation
+        from core.model3d import model_view, scene_data
+        from core.passport import parse_explication
+        from core.quantities import room_geometry
+        from core.rates import apply_overrides
+        from core.ru_ui import russify
+        from core.style import apply_style
+        from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening,
+                                 Partition, Review, Room)
+        break
+    except ImportError as _e:
+        if _attempt:
+            print(f"[запуск] модули не загрузились: {_e!r}", file=sys.stderr)
+            st.error("Сайт сейчас обновляется и не смог загрузиться. Подождите минуту и обновите страницу "
+                     "(F5). Если ошибка повторяется — сообщите команде Ctrl+C Ctrl+V.", icon=":material/sync_problem:")
+            st.stop()
+        _fresh_core()
+
+# Если модули перезагрузились, объекты в состоянии сеанса — ещё старых классов: переводим их в новые.
+for _key, _cls in (("spec", ObjectSpec), ("spec_current", ObjectSpec), ("review", Review)):
+    _obj = st.session_state.get(_key)
+    if _obj is not None and type(_obj) is not _cls and hasattr(_obj, "model_dump"):
+        st.session_state[_key] = _cls.model_validate(_obj.model_dump())
 
 st.set_page_config(page_title=f"{NAME} · {TAGLINE}", page_icon=ICON, layout="wide", initial_sidebar_state="expanded",
                    menu_items={"About": f"{NAME} ({TAGLINE}) — ведомость объёмов работ и предварительная смета "
@@ -140,10 +183,12 @@ tab_in, tab_obj, tab_est, tab_3d, tab_ai, tab_hist = workspace.tabs(TABS, key="t
 
 # ---------------------------------------------------------------- 1. ввод
 with tab_in:
+    feedback.step("input")
     c1, c2 = st.columns([3, 2])
     with c1:
         if st.button("Подставить пример описания"):
             ss.desc = EXAMPLE
+            st.toast("Пример описания подставлен — нажмите «Распознать с ИИ»", icon=":material/edit_note:")
         desc = st.text_area("Описание объекта и требуемых работ", key="desc", height=220,
                             placeholder="Например: квартира 2 комнаты, гостиная 5×4 м, … ламинат, покраска стен …")
     with c2:
@@ -166,7 +211,9 @@ with tab_in:
         if st.button("Заполнить помещения из экспликации", icon=":material/playlist_add:"):
             found, notes = parse_explication(ss.get("passport_text", ""))
             if not found:
-                st.error("Не нашёл ни одного помещения: нужна строка вида «2 Жилая комната 17,3».")
+                feedback.notice("passport", "error", "В экспликации не найдено ни одного помещения.",
+                                hint="по строке на помещение: номер, назначение, площадь — например "
+                                     "«2 Жилая комната 17,3» или «Санузел 2,5×1,8».")
             else:
                 base = current_spec() or ObjectSpec(object_name="Объект по техпаспорту", ceiling_height=ceiling)
                 new = base.model_copy(deep=True)
@@ -178,10 +225,12 @@ with tab_in:
                     new.rooms += found
                 new.assumptions += notes
                 set_spec(new, f"Помещения из экспликации техпаспорта: {len(found)}")
-                st.success(f"Помещений из экспликации: {len(found)}. Отделку и проёмы задайте на вкладке "
-                           "«2. Объект».")
-                for n_ in notes:
-                    st.warning(n_)
+                feedback.notice("passport", "warning" if notes else "success",
+                                f"Помещений из экспликации: {len(found)}."
+                                + ("  \n" + "  \n".join(notes) if notes else ""),
+                                hint="задайте отделку и проёмы на вкладке «2. Объект».",
+                                goto=("Открыть «2. Объект»", TAB_OBJECT))
+        feedback.show("passport")
 
     def dxf_specs():
         out = []
@@ -204,30 +253,59 @@ with tab_in:
         return merged
 
     if st.button("Распознать с ИИ", type="primary", icon=":material/auto_awesome:", use_container_width=True):
-        try:
-            dxf = dxf_specs()
-            others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
-            if not (desc.strip() or others or dxf):
-                st.error("Добавьте описание или файл чертежа")
-            else:
-                with st.spinner("ИИ читает исходные данные…"):
-                    spec = extract_spec(rates, desc, others, dxf, ceiling)
+        others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
+        has_dxf = use_sample or any(f.name.lower().endswith(".dxf") for f in files or [])
+        if not (desc.strip() or others or has_dxf):
+            feedback.notice("input", "warning", "Нечего распознавать: описание пустое и файлы не выбраны.",
+                            hint="вставьте описание объекта (или нажмите «Подставить пример описания») либо "
+                                 "загрузите чертёж справа.")
+        elif not ai_available() and not has_dxf:
+            feedback.notice("input", "error", "ИИ не подключён, а без него описание и картинки не прочитать.",
+                            hint="загрузите чертёж DXF или нажмите «Начать с пустого объекта» и заполните "
+                                 "помещения вручную.")
+        else:
+            t0 = time.time()
+            status = st.status("Распознаю объект…", expanded=True)
+            try:
+                with status:
+                    dxf = None
+                    if has_dxf:
+                        st.write(":material/architecture: Читаю геометрию из DXF…")
+                        dxf = dxf_specs()
+                    if ai_available():
+                        st.write(":material/auto_awesome: ИИ читает описание" + (" и файлы" if others else "")
+                                 + " — обычно 10–40 секунд, при перегрузке сервиса дольше…")
+                        spec = extract_spec(rates, desc, others, dxf, ceiling)
+                        who = f"модель {ai.last_model}" if ai.last_model else "ИИ"
+                    else:
+                        spec, who = dxf, "только DXF, без ИИ"
+                    st.write(":material/link: Привязываю проёмы к помещениям и считаю смету…")
+                    spec = review_text.normalize_spec_codes(spec, rates)
                 set_spec(spec, f"ИИ распознал объект: помещений {len(spec.rooms)}, проёмов {len(spec.openings)}")
-                st.success(f"Распознано помещений: {len(spec.rooms)}, проёмов: {len(spec.openings)} "
-                           f"(модель {ai.last_model}). Проверьте вкладку «2. Объект».")
-        except AIUnavailable as e:
-            st.error(str(e))
-        except Exception as e:  # noqa: BLE001
-            st.error(f"Ошибка чтения: {e}")
-    if st.button("Начать с пустого объекта (ручной ввод)"):
-        set_spec(ObjectSpec(ceiling_height=ceiling), "Начат пустой объект")
+                status.update(label=f"Готово за {time.time() - t0:.0f} с", state="complete", expanded=False)
+                feedback.notice("input", "success",
+                                f"Распознано помещений: {len(spec.rooms)}, проёмов: {len(spec.openings)} ({who}).",
+                                hint="проверьте размеры и отделку на вкладке «2. Объект» — там же видны допущения.",
+                                goto=("Открыть «2. Объект»", TAB_OBJECT))
+            except AIUnavailable as e:
+                status.update(label="ИИ не ответил", state="error", expanded=False)
+                feedback.notice("input", "error", *feedback.ai_error(e))
+            except Exception as e:  # noqa: BLE001
+                status.update(label="Ошибка", state="error", expanded=False)
+                feedback.notice("input", "error", *feedback.failure(e, "прочитать исходные данные"))
+    st.button("Начать с пустого объекта (ручной ввод)", icon=":material/add_box:", on_click=start_empty,
+              args=(ceiling,), help="Создаёт пустой объект и открывает вкладку «2. Объект» для ручного ввода")
+    feedback.show("input")
 
 spec: ObjectSpec | None = ss.spec
 
 # ---------------------------------------------------------------- 2. объект
 with tab_obj:
+    feedback.step("object")
+    feedback.show("object")
     if spec is None:
-        st.info("Сначала загрузите данные на вкладке «1. Исходные данные».")
+        st.info("Объекта пока нет. На вкладке «1. Исходные данные» нажмите «Распознать с ИИ» или «Начать с "
+                "пустого объекта».", icon=":material/arrow_back:")
     else:
         v = ss.ver
         a, b = st.columns([3, 1])
@@ -235,6 +313,9 @@ with tab_obj:
         h = b.number_input("Высота потолков, м", 2.0, 6.0, float(spec.ceiling_height), 0.05, key=f"h{v}")
 
         st.subheader("Помещения")
+        if not spec.rooms:
+            st.info("Таблица пуста: нажмите «+» под таблицей, впишите название помещения, длину и ширину.",
+                    icon=":material/add:")
         rdf = pd.DataFrame([r.model_dump() for r in spec.rooms],
                            columns=list(Room.model_fields))
         for col, labels in ENUM_COLS.items():
@@ -268,7 +349,11 @@ with tab_obj:
         open_ed = st.data_editor(
             odf, num_rows="dynamic", key=f"open{v}", hide_index=True, use_container_width=True,
             column_config={"kind": st.column_config.SelectboxColumn("Тип", options=list(OPEN_LABELS.values())),
-                           "width": "Ширина, м", "height": "Высота, м", "count": "Кол-во",
+                           "width": st.column_config.NumberColumn("Ширина, м", min_value=0.1, max_value=10.0,
+                                                                  step=0.05),
+                           "height": st.column_config.NumberColumn("Высота, м", min_value=0.1, max_value=6.0,
+                                                                   step=0.05),
+                           "count": st.column_config.NumberColumn("Кол-во", min_value=1, max_value=100, step=1),
                            "room": st.column_config.SelectboxColumn("Помещение", options=room_opts)})
 
         c1, c2 = st.columns(2)
@@ -280,7 +365,8 @@ with tab_obj:
             pdf_["room"] = pdf_["room"].fillna("")
             part_ed = st.data_editor(
                 pdf_, num_rows="dynamic", key=f"part{v}", hide_index=True, use_container_width=True,
-                column_config={"length": "Длина, м", "height": opt_num("Высота, м", "пусто — общая высота"),
+                column_config={"length": st.column_config.NumberColumn("Длина, м", min_value=0.1, step=0.1),
+                               "height": opt_num("Высота, м", "пусто — общая высота"),
                                "material": st.column_config.SelectboxColumn("Материал", options=list(PART_LABELS.values())),
                                "room": "Помещение"})
         with c2:
@@ -289,7 +375,8 @@ with tab_obj:
             extra_ed = st.data_editor(
                 edf, num_rows="dynamic", key=f"extra{v}", hide_index=True, use_container_width=True,
                 column_config={"rate_code": st.column_config.SelectboxColumn("Код", options=rates.index.tolist()),
-                               "quantity": "Кол-во", "reason": "Обоснование"})
+                               "quantity": st.column_config.NumberColumn("Кол-во", min_value=0.01),
+                               "reason": "Обоснование"})
 
         if spec.assumptions:
             with st.expander(f"Допущения ({len(spec.assumptions)})", expanded=True):
@@ -336,9 +423,33 @@ with tab_obj:
         extras = [ExtraWork(rate_code=str(e["rate_code"]), quantity=float(e["quantity"]),
                             reason="" if pd.isna(e["reason"]) else str(e["reason"]))
                   for e in extra_ed.to_dict("records") if not pd.isna(e["rate_code"]) and not pd.isna(e["quantity"])]
+        # площадь и периметр по длине и ширине — сразу в таблицу (таблица перестраивается один раз)
+        rooms, filled = validation.autofill(rooms, ss.spec.rooms)
         spec = ObjectSpec(object_name=name, object_type=spec.object_type, ceiling_height=h, rooms=rooms,
                           openings=openings, partitions=partitions, extra_works=extras, assumptions=spec.assumptions)
         ss.spec_current = spec
+        if filled and ss.get("_autofill_sig") != spec.model_dump_json():
+            ss._autofill_sig = spec.model_dump_json()
+            ss.spec, ss.ver = spec, ss.ver + 1
+            ss._flash = "Площадь и периметр посчитаны по длине и ширине: " + ", ".join(filled)
+            st.rerun()
+
+        nameless = sum(1 for r in rooms_ed.to_dict("records")
+                       if (not r.get("name") or pd.isna(r.get("name")))
+                       and any(num(r.get(c)) for c in ("length", "width", "area")))
+        errs, warns_in = validation.check(spec, set(rates.index))
+        if nameless:
+            errs.insert(0, f"Строк без названия помещения: {nameless} — они не учтены. Впишите название.")
+        if errs or warns_in:
+            with st.container(border=True, key="data_check"):
+                st.markdown(f"**Проверка данных:** ошибок {len(errs)}, предупреждений {len(warns_in)}")
+                for e_ in errs:
+                    st.error(e_, icon=":material/error:")
+                for w_ in warns_in:
+                    st.warning(w_, icon=":material/warning:")
+        else:
+            st.caption(":material/check_circle: Проверка данных: ошибок не найдено.")
+        spec = validation.sanitize(spec)
 
 # ---------------------------------------------------------------- 3. смета
 qty_df = est = None
@@ -350,8 +461,10 @@ if spec is not None:
     history.track(spec, est.total, rooms_area, params_dict)
 
 with tab_est:
+    feedback.step("estimate")
     if spec is None:
-        st.info("Нет данных для расчёта.")
+        st.info("Нет данных для расчёта: сначала создайте объект на вкладке «1. Исходные данные».",
+                icon=":material/arrow_back:")
     elif qty_df.empty:
         st.warning("Ведомость пуста: задайте помещения и отделку на вкладке «2. Объект».")
     else:
@@ -361,6 +474,38 @@ with tab_est:
         m2.metric("Позиций в смете", len(est.lines))
         m3.metric("Помещений", len(spec.rooms))
         m4.metric("Стоимость за м² пола", money(est.total / floor) if floor else "—")
+
+        # Полная смета — сразу под итогом, чтобы кнопки было видно без прокрутки
+        expl = ss.review.explanation if ss.review else ""
+        xlsx = to_excel(spec.object_name, qty_df, est, rates, spec.assumptions)
+        pdf = to_pdf(spec.object_name, est, expl, spec.assumptions)
+        st.markdown("**Скачать полную смету** — смета, разбивка по помещениям, ведомость объёмов, источники цен "
+                    "и допущения:")
+        x1, x2, _ = st.columns([1, 1, 2])
+        x1.download_button("Скачать Excel", xlsx, file_name="Смета.xlsx", type="primary", key="dl_xlsx_top",
+                           icon=":material/table_view:", width="stretch",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           on_click="ignore")
+        x2.download_button("Скачать PDF", pdf, file_name="Смета.pdf", type="primary", key="dl_pdf_top",
+                           icon=":material/picture_as_pdf:", width="stretch", mime="application/pdf",
+                           on_click="ignore")
+
+        est_rows = est.lines[est.lines["Цена"].isin(["оценка", "частично оценка"])]
+        if not est_rows.empty or spec.assumptions:
+            with st.container(border=True, key="est_notes"):
+                st.markdown("**Что в смете приблизительно**")
+                if not est_rows.empty:
+                    share = est_rows["Итого, ₸"].sum() / max(est.lines["Итого, ₸"].sum(), 1) * 100
+                    st.markdown(f":orange[:material/info:] **Цена по оценке** — {len(est_rows)} поз. "
+                                f"({share:.0f}% прямых затрат): у них нет открытого источника цены, уточните у "
+                                "подрядчика. В таблице сметы, Excel и PDF они отмечены.")
+                    st.caption("; ".join(f"{r['Код']} — {r['Наименование работ']} ({r['Цена']})"
+                                         for _, r in est_rows.iterrows()))
+                if spec.assumptions:
+                    st.markdown(f":orange[:material/rule:] **Допущения** ({len(spec.assumptions)}) — что "
+                                "принято без явных данных:")
+                    for a_ in spec.assumptions:
+                        st.markdown(f"- {a_}")
         for w in warns:
             st.warning(w)
 
@@ -398,39 +543,77 @@ with tab_est:
                                             "source": "Источник"}),
                      hide_index=True, use_container_width=True)
         st.subheader("Предварительная смета")
-        st.dataframe(est.lines, hide_index=True, use_container_width=True,
-                     column_config={c: st.column_config.NumberColumn(format="%d") for c in
-                                    ["Работы, ₸", "Материалы, ₸", "Итого, ₸"]})
+        marks = {"оценка": "⚠️ оценка", "частично оценка": "⚠️ частично оценка", "своя цена": "✏️ своя цена",
+                 "нет цены": "❌ нет цены"}
+        lines_view = est.lines.assign(Цена=est.lines["Цена"].map(lambda b: marks.get(b, "✓ источник")))
+        cols_ = list(lines_view.columns)
+        cols_.insert(cols_.index("Наименование работ") + 1, cols_.pop(cols_.index("Цена")))
+        st.dataframe(lines_view[cols_],
+                     hide_index=True, use_container_width=True,
+                     column_config={**{c: st.column_config.NumberColumn(format="%d") for c in
+                                       ["Работы, ₸", "Материалы, ₸", "Итого, ₸"]},
+                                    "Цена": st.column_config.TextColumn(
+                                        "Цена", help="источник — цена из прайса подрядчика или Kaspi (ссылка в "
+                                                     "разделе «Расценки»); оценка — без открытого источника; "
+                                                     "своя цена — вы задали её в «Расценках»")})
+        st.caption("Строки с ценой по оценке отмечены ⚠️ в колонке «Цена». Значок ⤓ над таблицей сохраняет только эту таблицу в CSV; "
+                   "полная смета — кнопками «Скачать Excel» и «Скачать PDF».")
         by_sec = est.lines.groupby("Раздел")["Итого, ₸"].sum().sort_values(ascending=False)
         c1, c2 = st.columns([1, 1])
         with c1:
             st.table(pd.DataFrame([(k, money(v)) for k, v in est.summary], columns=["Статья", "Сумма"]))
         with c2:
             st.bar_chart(by_sec, horizontal=True)
-        expl = ss.review.explanation if ss.review else ""
         d1, d2 = st.columns(2)
-        d1.download_button("Excel (смета, ведомость, источники цен)", to_excel(spec.object_name, qty_df, est, rates),
+        d1.download_button("Скачать Excel (смета, ведомость, источники цен)", xlsx, key="dl_xlsx",
                            file_name="Смета.xlsx", use_container_width=True, icon=":material/download:",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        d2.download_button("PDF", to_pdf(spec.object_name, est, expl), file_name="Смета.pdf",
-                           mime="application/pdf", use_container_width=True, icon=":material/download:")
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           on_click="ignore")
+        d2.download_button("Скачать PDF", pdf, file_name="Смета.pdf", key="dl_pdf",
+                           mime="application/pdf", use_container_width=True, icon=":material/download:",
+                           on_click="ignore")
 
 # ---------------------------------------------------------------- 4. 3D-модель
 with tab_3d:
+    feedback.step("model")
     if spec is None or not spec.rooms:
-        st.info("Сначала задайте помещения на вкладке «2. Объект».")
+        st.info("Модели пока нет: она строится по помещениям объекта. Задайте их на вкладке «2. Объект» "
+                "(или распознайте объект на вкладке «1»).", icon=":material/view_in_ar:")
     else:
         scene = scene_data(spec, qty_df, rates, est.rooms if est is not None else None)
         if not scene["rooms"]:
-            st.warning("У помещений нет размеров или площади — строить нечего.")
+            st.warning("У помещений нет размеров или площади — строить нечего. Впишите длину и ширину на вкладке "
+                       "«2. Объект».")
         else:
+            n_win = sum(o.count for o in spec.openings if o.kind == "window" and o.room)
+            n_door = sum(o.count for o in spec.openings if o.kind != "window" and o.room)
+            st.success(f"Модель построена: помещений {len(scene['rooms'])}, площадь пола "
+                       f"{rooms_area:.1f} м², окон {n_win}, дверей {n_door}. Она обновляется вместе со сметой.",
+                       icon=":material/check_circle:")
+            st.caption("Наведите курсор — размеры и стоимость поверхности; щелчок — сменить отделку; кнопка "
+                       "«Планировка» — расставить комнаты по плану. Подробнее — ниже.")
+            first_look = ss.get("tab") == TAB_3D and not ss.get("_3d_help_seen")
+            if ss.get("tab") == TAB_3D:
+                ss._3d_help_seen = True
+            with st.expander("Что показывает модель и как ей пользоваться", icon=":material/help:",
+                             expanded=first_look):
+                st.markdown(
+                    "- **Что это.** Объёмная модель по таблицам вкладки «2. Объект»: пол, стены, потолок, окна и "
+                    "двери каждого помещения. Цвет поверхности — выбранная отделка (ламинат, плитка, покраска…). "
+                    "Так легко увидеть, что ИИ распознал комнаты и проёмы верно.\n"
+                    "- **Управление.** Левая кнопка мыши — вращать, колесо — приблизить, правая кнопка — сдвинуть.\n"
+                    "- **Наведите** курсор на поверхность — появятся размеры, площадь, отделка, работы и их "
+                    "стоимость.\n"
+                    "- **Щелчок** по поверхности открывает окно: можно сменить отделку (смета пересчитается сразу) "
+                    "или перейти к смете помещения, расценке, материалу на Kaspi.\n"
+                    "- **«Планировка»** (кнопка на модели) — вид сверху: перетащите комнаты как на поэтажном плане.\n"
+                    "- Если модель не появилась за 10–15 секунд, обновите страницу (F5): она загружает "
+                    "библиотеку three.js из интернета.")
             where = ("Помещения стоят как на плане (X и Y из чертежа, техпаспорта или «Планировки»)."
                      if scene["manual"] else
                      "Расположение помещений условное: задайте его кнопкой «Планировка» на модели — перетащите "
                      "комнаты как на поэтажном плане техпаспорта — или колонками X и Y на вкладке «2. Объект».")
-            st.caption("Модель строится по данным вкладки «2. Объект» и пересчитывается вместе со сметой. "
-                       "Наведите курсор на пол, стену, потолок или проём — появятся размеры, отделка, работы и их "
-                       "стоимость; щелчок открывает окно выбора отделки и перехода. " + where)
+            st.caption(where)
             model_view(scene, 620, key="model3d", on_change=on_model3d)
             if scene["manual"]:
                 st.button("Сбросить планировку на условную", icon=":material/grid_view:", on_click=reset_layout)
@@ -438,40 +621,82 @@ with tab_3d:
                 st.caption("Не показаны (нет размеров): " + ", ".join(scene["skipped"]))
             free = [o for o in spec.openings if not o.room]
             if free:
-                st.caption(f"Проёмов без привязки к помещению: {sum(o.count for o in free)} — на модели не показаны.")
+                st.caption(f"Проёмов без привязки к помещению: {sum(o.count for o in free)} — на модели не показаны. "
+                           "Выберите для них помещение в таблице «Проёмы» на вкладке «2. Объект».")
 
 # ---------------------------------------------------------------- 5. ИИ-проверка
+def run_ai(label: str, fn, area: str = "ai"):
+    """Запрос к ИИ с ходом выполнения; ошибка — понятным сообщением в месте area. Возвращает ответ или None."""
+    t0 = time.time()
+    status = st.status(label, expanded=True)
+    try:
+        with status:
+            st.write(":material/send: Отправляю данные ИИ — обычно 10–40 секунд. Если основной сервис "
+                     "перегружен, сайт сам попробует запасной, это может занять до минуты…")
+            out = fn()
+            st.write(":material/check: Ответ получен, разбираю…")
+        status.update(label=f"Готово за {time.time() - t0:.0f} с", state="complete", expanded=False)
+        return out
+    except AIUnavailable as e:
+        status.update(label="ИИ не ответил", state="error", expanded=False)
+        feedback.notice(area, "error", *feedback.ai_error(e))
+    except Exception as e:  # noqa: BLE001
+        status.update(label="Ошибка", state="error", expanded=False)
+        feedback.notice(area, "error", *feedback.failure(e, "обработать ответ ИИ"))
+    return None
+
+
 with tab_ai:
+    feedback.step("ai")
     if spec is None or qty_df is None or qty_df.empty:
-        st.info("Сначала получите ведомость.")
+        st.info("Проверять пока нечего: сначала получите ведомость (вкладки «1» и «2»).",
+                icon=":material/arrow_back:")
     else:
-        if st.button("Проверить смету с ИИ", type="primary", icon=":material/fact_check:"):
-            try:
-                with st.spinner("ИИ проверяет ведомость…"):
-                    ss.review = review(rates, spec, qty_df.to_dict("records"), est.summary)
-            except AIUnavailable as e:
-                st.error(str(e))
-        rv = ss.review
+        if not ai_available():
+            st.warning("ИИ не подключён на сервере, поэтому проверка недоступна. Смета считается и без неё.")
+        if st.button("Проверить смету с ИИ", type="primary", icon=":material/fact_check:",
+                     disabled=not ai_available()):
+            res = run_ai("ИИ проверяет ведомость…",
+                         lambda: review(rates, spec, qty_df.to_dict("records"), est.summary))
+            if res is not None:
+                ss.review = review_text.normalize_review(res, rates)
+                rv_ = ss.review
+                feedback.notice("ai", "success",
+                                f"Проверка готова: замечаний {len(rv_.issues)}, предлагаемых позиций "
+                                f"{len(rv_.suggested_items)}, уточняющих вопросов {len(rv_.questions)}.",
+                                hint="просмотрите замечания ниже; нужные позиции отметьте и добавьте в смету.")
+        feedback.show("ai")
+        rv = review_text.normalize_review(ss.review, rates) if ss.review else None
         if rv:
             st.subheader("Объяснение итога")
             st.write(rv.explanation)
             st.subheader("Замечания")
             icon = {"error": "🔴", "warning": "🟠", "info": "🔵"}
+            if not rv.issues:
+                st.caption("Замечаний нет.")
             for i in rv.issues:
-                st.markdown(f"{icon[i.severity]} **{i.message}**  \n↳ {i.suggestion}")
+                st.markdown(f"{icon[i.severity]} **{i.message}**" + (f"  \n↳ {i.suggestion}" if i.suggestion else ""))
             if rv.suggested_items:
                 st.subheader("Предлагаемые позиции")
                 picked = []
-                for k, s in enumerate(rv.suggested_items):
-                    nm = rates.loc[s.rate_code, "name"] if s.rate_code in rates.index else s.rate_code
-                    un = rates.loc[s.rate_code, "unit"] if s.rate_code in rates.index else ""
-                    if st.checkbox(f"{s.rate_code} — {nm}: {s.quantity:g} {un}. {s.reason}", key=f"sug{k}"):
-                        picked.append(s)
+                for k, s_ in enumerate(rv.suggested_items):
+                    label, ok = review_text.suggestion_label(s_, rates)
+                    if st.checkbox(label, key=f"sug{k}", disabled=not ok):
+                        picked.append(s_)
                 if st.button("Добавить выбранные в смету", disabled=not picked):
                     new = spec.model_copy(deep=True)
-                    new.extra_works += [ExtraWork(rate_code=s.rate_code, quantity=s.quantity,
-                                                  reason=f"по рекомендации ИИ: {s.reason}") for s in picked]
+                    new.extra_works += [ExtraWork(rate_code=s_.rate_code, quantity=s_.quantity,
+                                                  reason=f"по рекомендации ИИ: {s_.reason}") for s_ in picked]
                     set_spec(new, f"Добавлены рекомендации ИИ: {len(picked)}")
+                    ss.review = rv.model_copy(update={"suggested_items": [x for x in rv.suggested_items
+                                                                          if x not in picked]})
+                    for key_ in [k_ for k_ in ss if str(k_).startswith("sug")]:
+                        del ss[key_]
+                    feedback.notice("ai", "success", "Добавлено в смету: "
+                                    + ", ".join(f"{x.rate_code} ({review_text.fmt_qty(x.quantity)})" for x in picked)
+                                    + ". Смета пересчитана.",
+                                    hint="позиции видны в таблице «Дополнительные работы» на вкладке «2. Объект».",
+                                    goto=("Открыть смету", TAB_ESTIMATE))
                     st.rerun()
             if rv.questions:
                 st.subheader("Уточняющие вопросы")
@@ -479,19 +704,20 @@ with tab_ai:
                     st.markdown(f"- {q}")
                 ans = st.text_area("Ваши ответы (в свободной форме)", key="answers")
                 if st.button("Пересчитать с учётом ответов", disabled=not ans.strip()):
-                    try:
-                        with st.spinner("ИИ обновляет данные объекта…"):
-                            new = refine_spec(rates, spec, rv.questions, ans)
-                        set_spec(new, "ИИ уточнил данные по ответам")
-                        st.success("Данные обновлены — смотрите вкладки 2 и 3.")
+                    new = run_ai("ИИ обновляет данные объекта по ответам…",
+                                 lambda: refine_spec(rates, spec, rv.questions, ans))
+                    if new is not None:
+                        set_spec(review_text.normalize_spec_codes(new, rates), "ИИ уточнил данные по ответам")
+                        feedback.notice("ai", "success", "Данные объекта обновлены по вашим ответам, смета "
+                                        "пересчитана.", hint="проверьте изменения на вкладках «2» и «3».",
+                                        goto=("Открыть смету", TAB_ESTIMATE))
                         st.rerun()
-                    except AIUnavailable as e:
-                        st.error(str(e))
 
 # ---------------------------------------------------------------- 6. история
 with tab_hist:
+    feedback.step("history")
     history.show(spec, est.total if est is not None else None,
-                 rooms_area if spec is not None else 0.0, params_dict, open_version)
+                 rooms_area if spec is not None else 0.0, params_dict, open_version, rates)
 
 # ---------------------------------------------------------------- раздел «Расценки»
 with rates_box:

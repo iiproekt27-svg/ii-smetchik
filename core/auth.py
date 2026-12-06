@@ -59,15 +59,23 @@ def require_login() -> None:
     lamp_col, form_col = st.columns([1.1, 1], vertical_alignment="center", gap="large")
     with lamp_col:
         lamp_login_header()
-    with form_col:
+    with form_col, st.container(key="login_box"):   # скрыт, пока лампа не загрузилась (core/style.py)
         login_title()
         with st.form("login"):
             login = st.text_input("Логин")
             password = st.text_input("Пароль", type="password")
             ok = st.form_submit_button("Войти", type="primary", width="stretch")
         if ok:
-            if check(login, password):
-                ss.auth_user = login.strip()
-                st.rerun()
-            st.error("Неверный логин или пароль.")
+            if not login.strip() or not password:
+                st.warning("Введите логин и пароль.", icon=":material/edit:")
+            else:
+                with st.spinner("Проверяю логин и пароль…"):
+                    good = check(login, password)
+                if good:
+                    ss.auth_user = login.strip()
+                    ss._flash = f"Вход выполнен: {ss.auth_user}"
+                    st.success("Вход выполнен. Открываю сайт…", icon=":material/check_circle:")
+                    st.rerun()
+                st.error("Неверный логин или пароль. Проверьте раскладку клавиатуры и Caps Lock.",
+                         icon=":material/lock:")
     st.stop()

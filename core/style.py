@@ -42,8 +42,19 @@ CSS = """
 .brand:hover .mark { transform: rotate(-8deg) scale(1.08); }
 .brand b { font-size: 1.35rem; font-weight: 500; letter-spacing: -.02em; }
 .brand span { padding-left: 10px; border-left: 1px solid var(--stone); font: 400 .72rem var(--mono); color: var(--ash); }
+.st-key-nav { flex-wrap: nowrap !important; }   /* разделы всегда в одну строку */
 .st-key-nav button { min-height: 36px; padding: 4px 14px; }
-.st-key-nav button p { white-space: nowrap; font-size: .92rem; }
+.st-key-nav button p { white-space: nowrap; font-size: .92rem; font-weight: 500; }
+@media (max-width: 1100px) {
+  .st-key-nav button { padding: 4px 9px; }
+  .brand span, .user { display: none; }
+}
+@media (max-width: 760px) {
+  /* на телефоне строка разделов прокручивается пальцем, а не переносится и не расширяет страницу */
+  .st-key-nav { overflow-x: auto; justify-content: flex-start !important; scrollbar-width: none; }
+  .st-key-nav::-webkit-scrollbar { display: none; }
+  .st-key-nav button { flex: 0 0 auto; }
+}
 .st-key-userbox button { min-height: 36px; }
 .user { font: 400 .8rem var(--mono); color: var(--ash); white-space: nowrap; }
 
@@ -181,6 +192,12 @@ CSS = """
   [data-testid="stTabs"] .react-aria-SelectionIndicator, [data-testid="stTabs"] [data-testid="stTab"] *,
   [data-testid^="stBaseButton"], .brand .mark { transition: none !important; }
 }
+
+/* страница входа: карточка скрыта, пока лампа не сообщила, включена ли она (без вспышки при открытии).
+   Правило здесь, а не в core/login_lamp.py: этот стиль подключается первым. Если скрипт лампы не сработал,
+   через 3 секунды карточка появится сама — войти можно всегда. */
+body:not(.lamp-on):not(.lamp-off) .st-key-login_box { opacity: 0; animation: lamp-failsafe .6s ease 3s forwards; }
+@keyframes lamp-failsafe { to { opacity: 1; } }
 
 @media (max-width: 640px) {
   .brand span { display: none; }
