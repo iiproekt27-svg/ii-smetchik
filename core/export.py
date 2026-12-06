@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from html import escape
 from datetime import date
 from pathlib import Path
 
@@ -9,7 +10,16 @@ import pandas as pd
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .estimate import Estimate
+from .estimate import ESTIMATED, Estimate
+
+EST_NOTE = ("Цены с пометкой «оценка» в колонке «Цена» не имеют открытого источника (прайс подрядчика или Kaspi): "
+            "это экспертная оценка, уточните её у подрядчика.")
+
+
+def estimated_lines(est: Estimate) -> pd.DataFrame:
+    if est.lines.empty or "Цена" not in est.lines.columns:
+        return est.lines.iloc[0:0]
+    return est.lines[est.lines["Цена"].isin(ESTIMATED)]
 
 QTY_HEADERS = {"room": "Помещение", "rate_code": "Код", "name": "Наименование работ", "unit": "Ед.",
                "quantity": "Кол-во", "formula": "Как посчитано", "source": "Источник данных"}
@@ -21,9 +31,11 @@ def _autosize(ws, max_width=60):
         ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(10, width + 2), max_width)
 
 
-def to_excel(object_name: str, qty_df: pd.DataFrame, est: Estimate, rates: pd.DataFrame | None = None) -> bytes:
+def to_excel(object_name: str, qty_df: pd.DataFrame, est: Estimate, rates: pd.DataFrame | None = None,
+             assumptions: list[str] | None = None) -> bytes:
     buf = io.BytesIO()
     head = PatternFill("solid", fgColor="DDE6F0")
+    mark = PatternFill("solid", fgColor="FFF2CC")   # строки с ценой по оценке
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
         est.lines.to_excel(xw, sheet_name="Смета", index=False, startrow=2)
         ws = xw.sheets["Смета"]
@@ -39,11 +51,24 @@ def to_excel(object_name: str, qty_df: pd.DataFrame, est: Estimate, rates: pd.Da
                 value="Цены — рыночные, Казахстан, ноябрь 2026 (прайсы подрядчиков и медианы Kaspi), источники — "
                       "на листе «Источники цен». Смета предварительная и не заменяет проектно-сметную "
                       "документацию.").font = Font(italic=True, size=9)
+        r += 2
+        if not estimated_lines(est).empty:
+            ws.cell(row=r, column=1, value=EST_NOTE + " Такие строки выделены жёлтым.").font = Font(italic=True,
+                                                                                                    size=9)
+            r += 1
+        if assumptions:
+            ws.cell(row=r + 1, column=1, value="Допущения, принятые при расчёте:").font = Font(bold=True)
+            for i, a in enumerate(assumptions, 1):
+                ws.cell(row=r + 1 + i, column=1, value=f"{i}. {a}").font = Font(size=9)
         for c in ws[3]:
             c.font, c.fill = Font(bold=True), head
+        basis_col = list(est.lines.columns).index("Цена") if "Цена" in est.lines.columns else None
         for row in ws.iter_rows(min_row=4, max_row=3 + len(est.lines)):
             for c in row[6:11]:
                 c.number_format = "# ##0"
+            if basis_col is not None and row[basis_col].value in ESTIMATED:
+                for c in row:
+                    c.fill = mark
         _autosize(ws)
 
         if not est.rooms.empty:
@@ -99,7 +124,7 @@ def _font_path() -> str:
     return str(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf")
 
 
-def to_pdf(object_name: str, est: Estimate, explanation: str = "") -> bytes:
+def to_pdf(object_name: str, est: Estimate, explanation: str = "", assumptions: list[str] | None = None) -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -117,20 +142,30 @@ def to_pdf(object_name: str, est: Estimate, explanation: str = "") -> bytes:
                             topMargin=12 * mm, bottomMargin=12 * mm)
     fmt = lambda v: f"{v:,.0f}".replace(",", " ")
     cols = ["№", "Код", "Наименование работ", "Ед.", "Кол-во", "Работы, ₸", "Материалы, ₸", "Итого, ₸"]
-    data = [cols] + [[r["№"], r["Код"], Paragraph(str(r["Наименование работ"]), st), r["Ед."], r["Кол-во"],
-                      fmt(r["Работы, ₸"]), fmt(r["Материалы, ₸"]), fmt(r["Итого, ₸"])]
-                     for _, r in est.lines.iterrows()]
+    est_rows = []
+    data = [cols]
+    for i, (_, r) in enumerate(est.lines.iterrows(), 1):
+        name = str(r["Наименование работ"])
+        if r.get("Цена") in ESTIMATED:
+            est_rows.append(i)
+            name += f" <font color='#9a6700'>[{r['Цена']}]</font>"
+        data.append([r["№"], r["Код"], Paragraph(name, st), r["Ед."], r["Кол-во"],
+                     fmt(r["Работы, ₸"]), fmt(r["Материалы, ₸"]), fmt(r["Итого, ₸"])])
     t = Table(data, colWidths=[10 * mm, 18 * mm, 120 * mm, 14 * mm, 18 * mm, 30 * mm, 30 * mm, 30 * mm], repeatRows=1)
     t.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), "DejaVu", 8),
                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DDE6F0")),
                            ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
-                           ("ALIGN", (4, 1), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+                           ("ALIGN", (4, 1), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
+                          + [("BACKGROUND", (0, i), (-1, i), colors.HexColor("#FFF2CC")) for i in est_rows]))
     s = Table([[k, fmt(v) + " ₸"] for k, v in est.summary], colWidths=[90 * mm, 40 * mm])
     s.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), "DejaVu", 9), ("ALIGN", (1, 0), (1, -1), "RIGHT"),
                            ("LINEABOVE", (0, -1), (-1, -1), 0.8, colors.black)]))
     story = [Paragraph(f"Предварительная смета: {object_name}", h),
              Paragraph(f"Дата: {date.today():%d.%m.%Y}. Сформировано ИИ-сметчиком (команда Ctrl+C Ctrl+V).", st),
-             Spacer(1, 6), t, Spacer(1, 8), s]
+             Spacer(1, 6), t]
+    if est_rows:
+        story += [Spacer(1, 3), Paragraph(EST_NOTE + " Такие строки выделены жёлтым.", st)]
+    story += [Spacer(1, 8), s]
     if not est.rooms.empty:
         rc = ["Помещение", "Работы, ₸", "Материалы, ₸", "Итого с накладными и НДС, ₸", "Доля, %", "Основные статьи"]
         rd = [[Paragraph(c, st) for c in rc]] + [[Paragraph(str(r["Помещение"]), st), fmt(r["Работы, ₸"]), fmt(r["Материалы, ₸"]),
@@ -147,8 +182,12 @@ def to_pdf(object_name: str, est: Estimate, explanation: str = "") -> bytes:
             Paragraph("Стоимость по помещениям", h),
             Paragraph("Накладные, прибыль, непредвиденные и НДС распределены по помещениям так же, как в общей смете.",
                       st), Spacer(1, 4), rt])]
+    if assumptions:
+        story += [Spacer(1, 8), Paragraph("Допущения, принятые при расчёте", h)]
+        story += [Paragraph(f"{i}. {escape(a)}", st) for i, a in enumerate(assumptions, 1)]
     if explanation:
-        story += [Spacer(1, 8), Paragraph("Пояснение", h), Paragraph(explanation.replace("\n", "<br/>"), st)]
+        story += [Spacer(1, 8), Paragraph("Пояснение", h),
+                  Paragraph(escape(explanation).replace("\n", "<br/>"), st)]
     story += [Spacer(1, 8), Paragraph("Цены рыночные, Казахстан, ноябрь 2026 (прайсы подрядчиков и Kaspi). Смета предварительная и не "
                                       "заменяет проектно-сметную документацию.", st)]
     doc.build(story)

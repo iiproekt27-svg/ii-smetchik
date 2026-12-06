@@ -13,6 +13,12 @@ from core.passport import parse_explication
 from core.rates import apply_overrides, checked_on, first_url, source_note
 from core.rates_page import table
 from tests.test_core import sample_spec
+from core.validation import autofill
+
+
+def filled(rooms):
+    """Помещения, как их показывает вкладка «Объект»: площадь и периметр дописаны по длине и ширине."""
+    return autofill(rooms, rooms)[0]
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = str(ROOT / "app.py")
@@ -71,7 +77,7 @@ def test_refresh_keeps_login_page_tab_and_object():
     ss = again.session_state
     assert ss["auth_user"] == "teacher" and ss["page"] == "app" and ss["tab"] == TAB_3D
     assert ss["desc"] == "Кухня 3×4 м" and ss["p_overhead"] == 12.0
-    assert ss["spec"].rooms == spec.rooms
+    assert ss["spec"].rooms == filled(spec.rooms)
     assert not [t for t in again.text_input if t.label == "Пароль"]  # формы входа нет — вход сохранился
 
 
@@ -110,7 +116,7 @@ def test_history_records_versions_and_reopens_them():
     assert not at.exception
     assert any(b.label == "Сохранить версию" for b in at.button)
     old = ObjectSpec.model_validate_json(rows[-1]["spec"])
-    assert old.rooms == sample_spec().rooms and rows[-1]["params"]["vat_pct"] == 16.0
+    assert old.rooms == filled(sample_spec().rooms) and rows[-1]["params"]["vat_pct"] == 16.0
 
 
 # ---------------------------------------------------------------- справочник расценок

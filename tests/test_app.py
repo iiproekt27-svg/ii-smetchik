@@ -4,7 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from core import calculate, home, load_rates, style
+from core import calculate, home, load_rates, style, validation
 from core.home import TAB_3D, TAB_INPUT
 from tests.test_core import sample_spec
 
@@ -20,7 +20,9 @@ def test_app_roundtrip():
     at.run()
     assert not at.exception
     rebuilt = at.session_state["spec_current"]
-    assert rebuilt.rooms == spec.rooms
+    # площадь и периметр дописываются по длине и ширине, остальное — как было
+    assert rebuilt.rooms == validation.autofill(spec.rooms, spec.rooms)[0]
+    assert all(r.area and r.perimeter for r in rebuilt.rooms if r.length and r.width)
     assert rebuilt.openings == spec.openings
     assert rebuilt.extra_works == spec.extra_works
     _, est, _ = calculate(spec, load_rates())

@@ -33,9 +33,12 @@ def room_geometry(room: Room) -> Tuple[float, float, str, List[str]]:
     if room.length and room.width:
         area = room.area or room.length * room.width
         per = room.perimeter or 2 * (room.length + room.width)
-        f = f"S = {room.length}×{room.width}; P = 2×({room.length}+{room.width})"
-        if room.area:
-            f = f"S = {room.area} (задано); P = 2×({room.length}+{room.width})"
+        # площадь и периметр, дописанные автоматически по длине и ширине, — это та же формула, а не «задано»
+        own_s = room.area and abs(room.area - room.length * room.width) > 0.006
+        own_p = room.perimeter and abs(room.perimeter - 2 * (room.length + room.width)) > 0.006
+        s_txt = f"S = {room.area} (задано)" if own_s else f"S = {room.length}×{room.width}"
+        p_txt = f"P = {room.perimeter} (задан)" if own_p else f"P = 2×({room.length}+{room.width})"
+        f = f"{s_txt}; {p_txt}"
     elif room.area:
         area = room.area
         if room.perimeter:
