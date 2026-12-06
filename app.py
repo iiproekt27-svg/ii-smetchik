@@ -15,23 +15,23 @@ from core import calculate, load_rates
 from core import ai
 from core.ai import AIUnavailable, ai_available, extract_spec, refine_spec, review
 from core.auth import require_login
+from core.brand import ICON, NAME, TAGLINE
 from core.dxf_reader import read_dxf
 from core.estimate import EstimateParams
 from core.export import to_excel, to_pdf
-from core.glass_tabs import glass_tabs
-from core.glass_theme import glass_theme
+from core.home import TABS, show_navigation
 from core.model3d import render_html, scene_data
 from core.rates import RU_HEADERS
 from core.ru_ui import russify
+from core.style import apply_style
 from core.models import (CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ExtraWork, ObjectSpec, Opening, Partition,
                          Room)
 
-st.set_page_config(page_title="ИИ-сметчик", page_icon="📐", layout="wide",
-                   menu_items={"About": "ИИ-сметчик — ведомость объёмов работ и предварительная смета "
+st.set_page_config(page_title=f"{NAME} · {TAGLINE}", page_icon=ICON, layout="wide", initial_sidebar_state="expanded",
+                   menu_items={"About": f"{NAME} ({TAGLINE}) — ведомость объёмов работ и предварительная смета "
                                         "по описанию объекта или чертежу. Команда Ctrl+C Ctrl+V, РПЗС 25-7."})
 russify()
-glass_theme()
-glass_tabs()
+apply_style()
 require_login()
 
 EXAMPLE = ("Двухкомнатная квартира в новостройке, черновая отделка, высота потолков 2,8 м. "
@@ -77,7 +77,7 @@ def set_spec(spec: ObjectSpec):
 
 # ---------------------------------------------------------------- боковая панель
 with st.sidebar:
-    st.header("⚙️ Параметры")
+    st.header("Параметры")
     rates_file = st.file_uploader("Свои расценки (CSV/XLSX)", type=["csv", "xlsx"],
                                   help="Колонки: Код, Раздел, Наименование, Ед., Цена работ, Цена материалов "
                                        "(можно и латиницей: code, section, name, unit, price_work, price_material)")
@@ -119,15 +119,15 @@ with st.sidebar:
     with st.expander("Справочник расценок"):
         st.dataframe(rates.reset_index(drop=True).rename(columns=RU_HEADERS), hide_index=True)
 
-st.title("📐 ИИ-сметчик")
-st.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
-           "Каждая строка показывает, откуда взялось число.")
+# ---------------------------------------------------------------- верхние кнопки и главный экран
+show_navigation(len(rates))
 
-tab_in, tab_obj, tab_est, tab_3d, tab_ai = st.tabs([":material/upload_file: 1. Исходные данные",
-                                                    ":material/home_work: 2. Объект",
-                                                    ":material/receipt_long: 3. Ведомость и смета",
-                                                    ":material/view_in_ar: 4. 3D-модель",
-                                                    ":material/fact_check: 5. ИИ-проверка"])
+workspace = st.container(key="workspace")
+workspace.title("Смета объекта")
+workspace.caption("Описание объекта или чертёж → ведомость объёмов работ → предварительная смета. "
+                  "Каждая строка показывает, откуда взялось число.")
+
+tab_in, tab_obj, tab_est, tab_3d, tab_ai = workspace.tabs(TABS, key="tab", on_change="rerun")
 
 # ---------------------------------------------------------------- 1. ввод
 with tab_in:
@@ -163,7 +163,7 @@ with tab_in:
             merged.assumptions += s.assumptions
         return merged
 
-    if st.button("🤖 Распознать с ИИ", type="primary", use_container_width=True):
+    if st.button("Распознать с ИИ", type="primary", icon=":material/auto_awesome:", use_container_width=True):
         try:
             dxf = dxf_specs()
             others = [(f.name, f.getvalue()) for f in files or [] if not f.name.lower().endswith(".dxf")]
@@ -353,11 +353,11 @@ with tab_est:
             st.bar_chart(by_sec, horizontal=True)
         expl = ss.review.explanation if ss.review else ""
         d1, d2 = st.columns(2)
-        d1.download_button("⬇️ Excel (смета, ведомость, источники цен)", to_excel(spec.object_name, qty_df, est, rates),
-                           file_name="Смета.xlsx", use_container_width=True,
+        d1.download_button("Excel (смета, ведомость, источники цен)", to_excel(spec.object_name, qty_df, est, rates),
+                           file_name="Смета.xlsx", use_container_width=True, icon=":material/download:",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        d2.download_button("⬇️ PDF", to_pdf(spec.object_name, est, expl), file_name="Смета.pdf",
-                           mime="application/pdf", use_container_width=True)
+        d2.download_button("PDF", to_pdf(spec.object_name, est, expl), file_name="Смета.pdf",
+                           mime="application/pdf", use_container_width=True, icon=":material/download:")
 
 # ---------------------------------------------------------------- 4. 3D-модель
 with tab_3d:
@@ -384,7 +384,7 @@ with tab_ai:
     if spec is None or qty_df is None or qty_df.empty:
         st.info("Сначала получите ведомость.")
     else:
-        if st.button("🔍 Проверить смету с ИИ", type="primary"):
+        if st.button("Проверить смету с ИИ", type="primary", icon=":material/fact_check:"):
             try:
                 with st.spinner("ИИ проверяет ведомость…"):
                     ss.review = review(rates, spec, qty_df.to_dict("records"), est.summary)

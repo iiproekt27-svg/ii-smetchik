@@ -1,0 +1,206 @@
+"""Шапка с разделами и главная страница после входа.
+
+Разделы переключаются только стилями: рабочая область (вкладки и боковая панель) строится при каждом
+запуске, даже когда не видна, поэтому введённые данные не теряются при переходах.
+"""
+from html import escape
+from pathlib import Path
+
+import streamlit as st
+
+from core import calculate, load_rates
+from core.brand import MARK, NAME, TAGLINE
+from core.dxf_reader import read_dxf
+from core.estimate import EstimateParams
+from core.panorama import panorama_html
+from core.style import HIDE_SIDEBAR_CSS
+
+TABS = [":material/upload_file: 1. Исходные данные",
+        ":material/home_work: 2. Объект",
+        ":material/receipt_long: 3. Ведомость и смета",
+        ":material/view_in_ar: 4. 3D-модель",
+        ":material/fact_check: 5. ИИ-проверка"]
+TAB_INPUT, TAB_OBJECT, TAB_ESTIMATE, TAB_3D, TAB_AI = TABS
+
+NAV = (("home", "Главная"), ("app", "Смета"), ("params", "Параметры"), ("model", "3D-модель"))
+
+SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "квартира_2к.dxf"
+# отделка для примера на главной: (пол, стены, мокрая зона)
+_SAMPLE_FINISH = {"Кухня": ("porcelain_tile", "wallpaper", False), "Санузел": ("porcelain_tile", "tile", True)}
+_ROOM_FINISH = ("laminate", "paint", False)
+
+HOME_CSS = HIDE_SIDEBAR_CSS + """
+.st-key-workspace { display: none !important; }
+.eyebrow { margin: 40px 0 18px; font: 400 .75rem var(--mono); letter-spacing: .09em; color: var(--ash); }
+.hero h1 {
+  margin: 0 0 20px; padding: 0; font-size: clamp(2.3rem, 4.4vw, 4rem); font-weight: 400; line-height: 1.08;
+  letter-spacing: -.03em; color: var(--ink);
+}
+.hero h1 em { font-style: normal; color: var(--ember); }
+.hero p { max-width: 480px; margin: 0 0 8px; font: 400 1.25rem/1.5 var(--serif); color: var(--ash); }
+
+.sheet {
+  margin-top: 40px; background: var(--bone); border: 1px solid var(--stone); border-radius: 4px;
+  box-shadow: 0 18px 40px rgba(38, 37, 30, .08);
+}
+.sheet header, .sheet footer {
+  display: flex; justify-content: space-between; gap: 16px; padding: 14px 20px; align-items: baseline;
+}
+.sheet header { border-bottom: 1px solid var(--stone); font: 400 .74rem var(--mono); color: var(--ash); }
+.sheet .row {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 13px 20px;
+  border-bottom: 1px solid var(--stone); background: var(--paper);
+}
+.sheet .row b { font-weight: 500; font-size: .92rem; }
+.sheet .row i { font-style: normal; font-size: .92rem; text-align: right; white-space: nowrap; }
+.sheet .row code {
+  grid-column: 1 / -1; padding: 0; background: none; font: 400 .74rem var(--mono); color: var(--ash);
+}
+.sheet footer span { font: 400 .74rem var(--mono); color: var(--ash); }
+.sheet footer strong { font-size: 1.7rem; font-weight: 400; letter-spacing: -.02em; white-space: nowrap; }
+
+.st-key-features { margin-top: 56px; border-top: 1px solid var(--stone); }
+.feature { padding-top: 18px; }
+.feature small { font: 400 .74rem var(--mono); color: var(--ember); }
+.feature h3 { margin: 8px 0 6px; padding: 0; font-size: 1.15rem; font-weight: 500; }
+.feature p { min-height: 3.1em; margin: 0; font: 400 1.04rem/1.45 var(--serif); color: var(--ash); }
+.legal {
+  margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--stone);
+  font: 400 .74rem/1.6 var(--mono); color: var(--ash);
+}
+
+/* панорама: на весь экран позади содержимого, клики проходят сквозь неё */
+html, body { background: #151620; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {
+  background: transparent !important;
+}
+[data-testid="stMainBlockContainer"] { position: relative; z-index: 1; }
+.st-key-pano { position: fixed !important; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.st-key-pano iframe {
+  position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; height: 100lvh !important;
+  border: 0; pointer-events: none;
+}
+
+/* текст поверх тёмной панорамы — светлый; карточка-смета остаётся «бумажной» */
+.hero, .feature, .legal, .eyebrow, .st-key-header { text-shadow: 0 1px 14px rgba(8, 9, 16, .55); }
+.hero h1, .feature h3, .brand b { color: #fbfaf6; }
+.hero h1 em, .feature small { color: #ff8a4c; }
+.hero p, .feature p { color: rgba(251, 250, 246, .84); }
+.eyebrow, .legal, .brand span, .user { color: rgba(251, 250, 246, .7); }
+.st-key-header, .st-key-features, .legal, .brand span { border-color: rgba(251, 250, 246, .22); }
+.st-key-nav [data-testid="stBaseButton-tertiary"], .st-key-nav [data-testid="stBaseButton-tertiary"] p {
+  color: #fbfaf6;
+}
+.sheet { text-shadow: none; box-shadow: 0 30px 70px rgba(5, 6, 12, .5); }
+"""
+
+
+def go(page: str, tab: str | None = None) -> None:
+    st.session_state.page = page
+    if tab:
+        st.session_state.tab = tab
+
+
+def _open(item: str) -> None:
+    if item == "model":
+        go("app", TAB_3D)
+    elif item == "app":
+        # из 3D-модели кнопка «Смета» возвращает к вводу данных
+        go("app", TAB_INPUT if st.session_state.get("tab") == TAB_3D else None)
+    else:
+        go(item)
+
+
+def _active() -> str:
+    ss = st.session_state
+    return "model" if ss.page == "app" and ss.get("tab") == TAB_3D else ss.page
+
+
+def _header() -> None:
+    with st.container(key="header"):
+        brand, nav, user = st.columns([2.6, 4.2, 2.2], vertical_alignment="center")
+        with brand:
+            st.html(f'<div class="brand">{MARK}<b>{NAME}</b><span>{TAGLINE}</span></div>')
+        with nav, st.container(key="nav", horizontal=True, horizontal_alignment="center", gap="xsmall"):
+            active = _active()
+            for item, label in NAV:
+                st.button(label, key=f"nav_{item}", type="secondary" if item == active else "tertiary",
+                          on_click=_open, args=(item,))
+        login = st.session_state.get("auth_user")
+        if login:
+            with user, st.container(key="userbox", horizontal=True, horizontal_alignment="right",
+                                    vertical_alignment="center"):
+                st.html(f'<span class="user">{escape(login)}</span>', width="content")
+                if st.button("Выйти", key="logout_top"):
+                    st.session_state.clear()
+                    st.rerun()
+
+
+def _money(v: float) -> str:
+    return f"{v:,.0f} ₸".replace(",", " ")
+
+
+@st.cache_data(show_spinner=False)
+def sample_estimate() -> tuple[list[dict], float]:
+    """Пример для главной: тот же расчёт, что в рабочей области, по чертежу из samples/."""
+    spec = read_dxf(SAMPLE, ceiling_height=2.8)
+    for room in spec.rooms:
+        room.floor_finish, room.wall_finish, room.wet = _SAMPLE_FINISH.get(room.name, _ROOM_FINISH)
+        room.ceiling_finish, room.screed, room.plaster_walls = "stretch", True, True
+    qty, est, _ = calculate(spec, load_rates(), EstimateParams())
+    rows = qty[qty.room == "Гостиная"].drop_duplicates("rate_code").head(4)
+    return rows[["name", "unit", "quantity", "formula"]].to_dict("records"), float(est.total)
+
+
+def _sheet() -> str:
+    rows, total = sample_estimate()
+    body = "".join(f'<div class="row"><b>{escape(r["name"])}</b><i>{r["quantity"]:g} {escape(r["unit"])}</i>'
+                   f'<code>{escape(r["formula"])}</code></div>' for r in rows)
+    return (f'<div class="sheet"><header><span>{SAMPLE.name}</span><span>Гостиная</span></header>{body}'
+            f'<footer><span>Вся квартира по примеру, с накладными и НДС</span>'
+            f'<strong>{_money(total)}</strong></footer></div>')
+
+
+def _home(prices: int) -> None:
+    left, right = st.columns([5, 4.4], gap="large")
+    with left:
+        st.html('<div class="hero"><div class="eyebrow">СМЕТА РЕМОНТА · КАЗАХСТАН</div>'
+                '<h1>Смета, в которой видно <em>каждое число</em></h1>'
+                f'<p>Опишите объект или загрузите чертёж. «{NAME}» составит ведомость объёмов работ и '
+                'предварительную смету — с формулой в каждой строке и источником каждой цены.</p></div>')
+        with st.container(horizontal=True, gap="small"):
+            st.button("Начать расчёт", key="start", type="primary", icon=":material/arrow_forward:",
+                      on_click=go, args=("app", TAB_INPUT))
+            st.button("Настроить параметры", key="home_params", on_click=go, args=("params",))
+    with right:
+        st.html(_sheet())
+
+    features = (
+        ("input", "Исходные данные", "Текст, чертёж DXF, PDF или фото плана.", TAB_INPUT),
+        ("estimate", "Ведомость и смета", f"Расценок в справочнике: {prices}. Выгрузка в Excel и PDF.", TAB_ESTIMATE),
+        ("model", "3D-модель", "Площади, отделка и стоимость по каждой поверхности.", TAB_3D),
+        ("ai", "Проверка ИИ", "Замечания к смете и уточняющие вопросы.", TAB_AI),
+    )
+    with st.container(key="features"):
+        for number, (column, (key, title, text, tab)) in enumerate(zip(st.columns(4, gap="medium"), features), 1):
+            with column:
+                st.html(f'<div class="feature"><small>0{number}</small><h3>{title}</h3><p>{text}</p></div>')
+                st.button("Открыть", key=f"feat_{key}", icon=":material/north_east:", on_click=go,
+                          args=("app", tab))
+    st.html('<div class="legal">Команда Ctrl+C Ctrl+V · группа РПЗС 25-7<br>'
+            'Смета предварительная и не заменяет проектно-сметную документацию.</div>')
+
+
+def show_navigation(prices: int) -> None:
+    """Шапка и главная страница. Вызывается после боковой панели и до рабочей области."""
+    page = st.session_state.setdefault("page", "home")
+    extra = {"home": HOME_CSS, "app": HIDE_SIDEBAR_CSS}.get(page, "")
+    st.html(f"<style>{extra}</style>")
+    _header()
+    # блок создаётся всегда, чтобы виджеты рабочей области не пересоздавались при переходах
+    home = st.container(key="home")
+    if page == "home":
+        with home:
+            with st.container(key="pano"):
+                st.iframe(panorama_html(), height=1)
+            _home(prices)
