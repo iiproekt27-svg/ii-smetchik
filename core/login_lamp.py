@@ -111,10 +111,9 @@ _LAMP = """
   body.on .glow, body.on .cone, body.on .bulb-on { opacity: 1; }
   body.on .glow { animation: flicker .5s ease 1; }
   @keyframes flicker { 0% {opacity:0} 20% {opacity:1} 30% {opacity:.3} 45% {opacity:1} 55% {opacity:.6} 100% {opacity:1} }
-  #cord { cursor: grab; }
-  #cord:active { cursor: grabbing; }
-  #cordGroup { transition: transform .45s cubic-bezier(.3, 1.8, .5, 1); }
-  #cordGroup.drag { transition: none; }
+  #cord { cursor: grab; touch-action: none; }
+  body.drag, body.drag #cord { cursor: grabbing; }
+  body.drag .hint { opacity: 0; }
   .hint { position: absolute; left: 0; top: 0; padding: 6px 10px; border-radius: 8px;
           background: rgba(20, 24, 21, .92); border: 1px solid rgba(255,255,255,.14);
           color: #e8ece7; font-size: 13px; white-space: nowrap; pointer-events: none;
@@ -163,17 +162,16 @@ _LAMP = """
     <ellipse cx="175" cy="74" rx="12" ry="5" fill="url(#brass)"/>
   </g>
   <!-- шнурок -->
-  <g id="cordGroup">
-    <line x1="218" y1="166" x2="218" y2="262" stroke="#c9a45a" stroke-width="2"/>
-    <g id="cord">
-      <rect x="198" y="240" width="40" height="60" fill="transparent"/>
-      <circle cx="218" cy="268" r="7" fill="url(#brass)"/>
-    </g>
+  <!-- верх шнурка закреплён под плафоном, бусину можно тянуть в любую сторону -->
+  <path id="cordLine" d="M218 166 L218 262" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <g id="cord">
+    <circle id="grip" cx="218" cy="268" r="24" fill="transparent"/>
+    <circle id="bead" cx="218" cy="268" r="7" fill="url(#brass)"/>
   </g>
 </svg>
 <script>
 (function () {
-  var body = document.body, group = document.getElementById("cordGroup"), cord = document.getElementById("cord");
+  var body = document.body, cord = document.getElementById("cord");
   var hint = document.getElementById("hint"), svg = document.querySelector("svg");
   var parentBody = null;
   try { parentBody = window.parent.document.body; } catch (e) {}
@@ -215,25 +213,69 @@ _LAMP = """
 
   function toggle() { var on = !body.classList.contains("on"); apply(on); hum(on); }
 
-  var startY = null, moved = 0;
+  // Шнурок-резинка: верх закреплён, бусину тянут в любую сторону; чем дальше, тем туже.
+  // Отпустили — бусина пружиной возвращается и покачивается. Потянули заметно или нажали — свет переключается.
+  var line = document.getElementById("cordLine"), bead = document.getElementById("bead"),
+      grip = document.getElementById("grip");
+  var AX = 218, AY = 166, RX = 218, RY = 268;     // точка крепления и место покоя бусины
+  var MAX = 120, TOGGLE = 26;                       // предел растяжения и порог переключения (в единицах рисунка)
+  var x = RX, y = RY, vx = 0, vy = 0, drag = null, pulled = 0, raf = null, last = 0;
+
+  function draw() {
+    // при движении шнурок слегка выгибается против скорости — видно, что он упругий
+    var mx = (AX + x) / 2 - vx * 0.012, my = (AY + y) / 2 - vy * 0.012;
+    line.setAttribute("d", "M" + AX + " " + AY + " Q" + mx.toFixed(1) + " " + my.toFixed(1) + " " +
+                      x.toFixed(1) + " " + (y - 6).toFixed(1));
+    bead.setAttribute("cx", x.toFixed(1)); bead.setAttribute("cy", y.toFixed(1));
+    grip.setAttribute("cx", x.toFixed(1)); grip.setAttribute("cy", y.toFixed(1));
+  }
+  function toSvg(e) {
+    var p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+    return p.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function follow(e) {
+    var p = toSvg(e), dx = p.x - drag.ox - RX, dy = p.y - drag.oy - RY, d = Math.hypot(dx, dy);
+    var k = d ? MAX * Math.tanh(d / MAX) / d : 0;   // мягкий предел, как у резинки
+    var nx = RX + dx * k, ny = RY + dy * k;
+    var now = performance.now(), dt = Math.max(8, now - last) / 1000;
+    vx = (nx - x) / dt; vy = (ny - y) / dt; last = now;
+    x = Math.min(392, Math.max(8, nx)); y = Math.min(412, Math.max(AY + 12, ny));
+    pulled = Math.max(pulled, Math.hypot(x - RX, y - RY));
+    draw();
+  }
+  function spring(t) {
+    var dt = Math.min(0.032, (t - (spring.t || t)) / 1000 || 0.016); spring.t = t;
+    var ax = -170 * (x - RX) - 7 * vx, ay = -170 * (y - RY) - 7 * vy;
+    vx += ax * dt; vy += ay * dt; x += vx * dt; y += vy * dt;
+    draw();
+    if (Math.hypot(x - RX, y - RY) < 0.05 && Math.hypot(vx, vy) < 0.5) {
+      x = RX; y = RY; vx = vy = 0; draw(); raf = null; spring.t = 0; return;
+    }
+    raf = requestAnimationFrame(spring);
+  }
+  function letGo() {
+    if (!raf) { spring.t = 0; raf = requestAnimationFrame(spring); }
+  }
+
   cord.addEventListener("pointerdown", function (e) {
-    startY = e.clientY; moved = 0; group.classList.add("drag");
+    if (raf) { cancelAnimationFrame(raf); raf = null; }
+    var p = toSvg(e);
+    drag = { ox: p.x - x, oy: p.y - y }; pulled = 0; last = performance.now();
+    body.classList.add("drag");
     cord.setPointerCapture(e.pointerId);
+    e.preventDefault();
   });
-  cord.addEventListener("pointermove", function (e) {
-    if (startY === null) return;
-    moved = Math.max(0, Math.min(60, e.clientY - startY));
-    group.style.transform = "translateY(" + moved + "px)";
-  });
+  cord.addEventListener("pointermove", function (e) { if (drag) follow(e); });
   function release() {
-    if (startY === null) return;
-    startY = null; group.classList.remove("drag");
-    if (moved < 4) { group.style.transform = "translateY(22px)"; setTimeout(function () { group.style.transform = ""; }, 120); }
-    else group.style.transform = "";
-    toggle();
+    if (!drag) return;
+    drag = null; body.classList.remove("drag");
+    if (pulled < 4) vy += 260;            // простое нажатие — короткий рывок вниз
+    if (pulled < 4 || pulled > TOGGLE) toggle();
+    letGo();
   }
   cord.addEventListener("pointerup", release);
   cord.addEventListener("pointercancel", release);
+  draw();
 
   // Цвет плавно перетекает по кругу, пока лампа горит.
   var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
