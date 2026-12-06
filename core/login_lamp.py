@@ -55,6 +55,7 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] * { background-color: transparent; }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] button { color: rgba(255, 255, 255, .75); }
 [data-testid="stForm"] [data-testid="InputInstructions"] { color: rgba(255, 255, 255, .6); }
+[data-testid="stAlertContainer"] { background: rgba(207, 45, 86, .16); border: 1px solid rgba(255, 120, 140, .35); }
 [data-testid="stAlertContainer"], [data-testid="stAlertContainer"] p { color: #ffd9d4; }
 [data-testid="stHeader"] button { color: #f2f5f1; }
 .lamp-head .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; color: #f2f5f1; }
