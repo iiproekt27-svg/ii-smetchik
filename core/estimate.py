@@ -29,6 +29,17 @@ class Estimate:
     rooms: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
+def price_basis(rate) -> str:
+    """Откуда цена строки сметы: «источник», «оценка», «частично оценка» или «своя цена»."""
+    if bool(rate.get("user_price", False)):
+        return "своя цена"
+    note = str(rate.get("note", "") or "").strip()
+    return note if note in ("оценка", "частично оценка") else "источник"
+
+
+ESTIMATED = ("оценка", "частично оценка")
+
+
 def qty_dataframe(qty: List[QtyLine]) -> pd.DataFrame:
     cols = ["room", "rate_code", "name", "unit", "quantity", "formula", "source"]
     return pd.DataFrame([q.model_dump() for q in qty], columns=cols)
@@ -45,13 +56,15 @@ def build_estimate(qty_df: pd.DataFrame, rates: pd.DataFrame, p: EstimateParams 
         if r.rate_code in rates.index:
             rate = rates.loc[r.rate_code]
             name, unit, pw, pm, sec = rate["name"], rate["unit"], rate["price_work"], rate["price_material"], rate["section"]
+            basis = price_basis(rate)
         else:
             name, unit, pw, pm, sec = f"{r.rate_code} (нет в справочнике)", "", 0.0, 0.0, "Прочее"
+            basis = "нет цены"
         q = round(r.quantity, 2)
         rows.append({"№": i, "Раздел": sec, "Код": r.rate_code, "Наименование работ": name, "Ед.": unit,
                      "Кол-во": q, "Цена работ, ₸": pw, "Цена материалов, ₸": pm,
                      "Работы, ₸": round(q * pw), "Материалы, ₸": round(q * pm),
-                     "Итого, ₸": round(q * (pw + pm))})
+                     "Итого, ₸": round(q * (pw + pm)), "Цена": basis})
     df = pd.DataFrame(rows)
     work = float(df["Работы, ₸"].sum())
     mat = float(df["Материалы, ₸"].sum())

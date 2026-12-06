@@ -90,7 +90,67 @@ def frame(entries: list) -> pd.DataFrame:
                                        "Итого, ₸", "Изменение, ₸"])
 
 
-def show(spec: ObjectSpec | None, total: float | None, floor_area: float, params: dict, on_open) -> None:
+def _estimate(e: dict, rates):
+    """Пересчёт сохранённой версии с её параметрами: (смета, площадь пола) или None."""
+    from . import calculate
+    from .estimate import EstimateParams
+    from .quantities import room_geometry
+    try:
+        spec = ObjectSpec.model_validate_json(e["spec"])
+    except ValueError:
+        return None
+    p = {k: v for k, v in (e.get("params") or {}).items() if k in EstimateParams.__dataclass_fields__}
+    _, est, _ = calculate(spec, rates, EstimateParams(**p))
+    return spec, est, sum(room_geometry(r)[0] for r in spec.rooms)
+
+
+def compare(a: dict, b: dict, rates) -> None:
+    """Сравнение двух версий: итог, площадь, помещения и разделы сметы (a — старше, b — новее)."""
+    ra, rb = _estimate(a, rates), _estimate(b, rates)
+    if ra is None or rb is None:
+        st.warning("Одну из версий не удалось прочитать — сравнение невозможно.")
+        return
+    (sa, ea, fa), (sb, eb, fb) = ra, rb
+    ca, cb = f"A: {when(a['ts'])}", f"B: {when(b['ts'])}"
+    st.markdown(f"**Сравнение версий.** A — {when(a['ts'])} · {a['action']}; B — {when(b['ts'])} · {b['action']}")
+
+    def row(name, va, vb, money=True):
+        d = None if va is None or vb is None else vb - va
+        f = _money if money else (lambda v: f"{v:,.1f}".replace(",", " ").removesuffix(".0").replace(".", ","))
+        return {"Показатель": name, ca: "—" if va is None else f(va), cb: "—" if vb is None else f(vb),
+                "Разница (B − A)": "—" if d is None else ("+" if d > 0 else "") + f(d)}
+
+    rows = [row("ВСЕГО по смете", a["total"], b["total"]), row("Площадь пола, м²", fa, fb, money=False),
+            row("Помещений", len(sa.rooms), len(sb.rooms), money=False),
+            row("Стоимость за м², ₸", a["total"] / fa if fa else None, b["total"] / fb if fb else None)]
+    rows += [row(k, dict(ea.summary).get(k), dict(eb.summary).get(k))
+             for k in ("Стоимость работ", "Стоимость материалов")]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+    def by(est, col, key):
+        df = est.lines if key == "Раздел" else est.rooms
+        return pd.Series(dtype=float) if df.empty else df.groupby(key)[col].sum()
+
+    c1, c2 = st.columns(2)
+    for box, key, col, title in ((c1, "Помещение", "Итого с накладными и НДС, ₸", "По помещениям"),
+                                 (c2, "Раздел", "Итого, ₸", "По разделам (прямые затраты)")):
+        sa_, sb_ = by(ea, col, key), by(eb, col, key)
+        t = pd.DataFrame({ca: sa_, cb: sb_}).fillna(0).round()
+        if t.empty:
+            continue
+        t["Разница, ₸"] = t[cb] - t[ca]
+        box.markdown(f"**{title}**")
+        box.dataframe(t.sort_values("Разница, ₸", key=abs, ascending=False), width="stretch",
+                      column_config={c: st.column_config.NumberColumn(format="localized") for c in t.columns})
+    names_a, names_b = {r.name for r in sa.rooms}, {r.name for r in sb.rooms}
+    if names_b - names_a or names_a - names_b:
+        st.caption("Добавлены помещения: " + (", ".join(sorted(names_b - names_a)) or "нет")
+                   + ". Убраны: " + (", ".join(sorted(names_a - names_b)) or "нет") + ".")
+    st.caption("Итог — как был сохранён; разбивка по помещениям и разделам пересчитана по текущему справочнику цен.")
+
+
+def show(spec: ObjectSpec | None, total: float | None, floor_area: float, params: dict, on_open,
+         rates=None) -> None:
     """Вкладка «История». on_open(spec, params, entry) открывает выбранную версию."""
     st.caption("Каждая версия сметы сохраняется на сервере вместе с данными объекта и параметрами: её можно "
                "открыть снова, даже после выхода и повторного входа. Время — по Казахстану (UTC+5).")
@@ -117,15 +177,20 @@ def show(spec: ObjectSpec | None, total: float | None, floor_area: float, params
             tooltip=[alt.Tooltip("Когда:T", format="%d.%m %H:%M"), "Действие",
                      alt.Tooltip("Итого, ₸:Q", format=",.0f")]).properties(height=200), width="stretch")
     st.caption(f"Записей: {len(df)} (хранятся последние {storage.HISTORY_LIMIT}). Выберите строку, чтобы открыть "
-               "или удалить версию.")
+               "или удалить версию, или отметьте две строки, чтобы сравнить варианты.")
     picked = st.dataframe(
         df.drop(columns=["id"]), hide_index=True, width="stretch", key="hist_table", on_select="rerun",
-        selection_mode="single-row",
+        selection_mode="multi-row",
         column_config={"Итого, ₸": st.column_config.NumberColumn(format="localized"),
                        "Изменение, ₸": st.column_config.NumberColumn(format="%+,d"),
                        "Действие": st.column_config.TextColumn(width="large")})
     rows = picked.selection.rows if picked and picked.selection else []
-    if rows:
+    if len(rows) >= 2 and rates is not None:
+        older, newer = sorted((entries[i] for i in rows[:2]), key=lambda e: e["ts"])
+        if len(rows) > 2:
+            st.caption("Сравниваются первые две отмеченные версии.")
+        compare(older, newer, rates)
+    elif rows:
         e = entries[rows[0]]
         st.markdown(f"**{when(e['ts'])} · {e['action']}** — {e['object_name']}, итог {_money(e['total'])}")
         try:

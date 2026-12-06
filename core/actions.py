@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from . import history
+from . import feedback, history
 from .home import TAB_ESTIMATE, TAB_OBJECT
 from .models import CEILING_LABELS, FLOOR_LABELS, WALL_LABELS, ObjectSpec
 
@@ -18,8 +18,24 @@ def set_spec(spec: ObjectSpec, action: str | None = None):
     ss.spec = spec
     ss.ver += 1
     ss.review = None
+    feedback.clear("object")   # сообщение о прошлом объекте больше не относится к делу
     if action:
         history.note(action)
+
+
+def start_empty(ceiling: float):
+    """«Начать с пустого объекта»: пустой объект и сразу вкладка «2. Объект» с подсказкой, что делать дальше."""
+    had = ss.get("spec") is not None and bool(ss.spec.rooms)
+    set_spec(ObjectSpec(ceiling_height=ceiling), "Начат пустой объект")
+    ss.spec_current = ss.spec
+    ss.page, ss.tab = "app", TAB_OBJECT
+    ss._flash = "Создан пустой объект — открыта вкладка «2. Объект»"
+    feedback.notice("object", "success",
+                    "Создан пустой объект." + (" Прежний объект сохранён во вкладке «6. История» — его можно "
+                                                "открыть снова." if had else ""),
+                    hint="нажмите «+» под таблицей «Помещения», впишите название, длину и ширину — площадь и "
+                         "периметр посчитаются сами. Затем выберите отделку пола, стен и потолка; итог — на "
+                         "вкладке «3. Ведомость и смета».")
 
 
 def current_spec() -> ObjectSpec | None:

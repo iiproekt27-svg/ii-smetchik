@@ -66,8 +66,16 @@ def require_login() -> None:
             password = st.text_input("Пароль", type="password")
             ok = st.form_submit_button("Войти", type="primary", width="stretch")
         if ok:
-            if check(login, password):
-                ss.auth_user = login.strip()
-                st.rerun()
-            st.error("Неверный логин или пароль.")
+            if not login.strip() or not password:
+                st.warning("Введите логин и пароль.", icon=":material/edit:")
+            else:
+                with st.spinner("Проверяю логин и пароль…"):
+                    good = check(login, password)
+                if good:
+                    ss.auth_user = login.strip()
+                    ss._flash = f"Вход выполнен: {ss.auth_user}"
+                    st.success("Вход выполнен. Открываю сайт…", icon=":material/check_circle:")
+                    st.rerun()
+                st.error("Неверный логин или пароль. Проверьте раскладку клавиатуры и Caps Lock.",
+                         icon=":material/lock:")
     st.stop()
