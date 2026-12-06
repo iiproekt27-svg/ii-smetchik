@@ -1,8 +1,7 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
-Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается, лампа гудит и появляется
-карточка входа. Пока лампа горит, цвет света сам плавно меняется (зелёный, голубой, фиолетовый,
-розовый, янтарный).
+Шнурок тянется в любую сторону и пружинит обратно. Потянуть (или нажать) включает или выключает лампу:
+комната подсвечивается, лампа гудит и появляется карточка входа. При каждом щелчке свет берёт новый цвет.
 Здесь только оформление: проверка логина остаётся в core/auth.py.
 Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
 """
@@ -13,8 +12,9 @@ import streamlit.components.v1 as components
 
 from core.brand import MARK, NAME, TAGLINE
 
-#Цвета лампы (как в образце): выбираются кружками под лампой, вся страница входа перекрашивается.
-COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64"]
+# Цвета лампы: при каждом щелчке выбирается другой, вся страница входа перекрашивается.
+COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64", "255, 90, 80",
+          "60, 230, 200", "250, 235, 90"]
 
 _CSS = """
 <style>
@@ -152,9 +152,10 @@ _LAMP = """
   <rect x="110" y="364" width="130" height="16" rx="8" fill="#1b201c"/>
   <rect x="110" y="364" width="130" height="4" rx="2" fill="url(#brass)" opacity=".8"/>
   <!-- штанга -->
-  <path d="M175 366 L140 260 L196 150" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M175 366 L140 260 L126 106" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M126 106 L145 98" stroke="url(#brass)" stroke-width="5" stroke-linecap="round"/>
   <circle cx="140" cy="260" r="8" fill="#e2b866"/>
-  <circle cx="196" cy="150" r="7" fill="#e2b866"/>
+  <circle cx="126" cy="106" r="7" fill="#e2b866"/>
   <!-- плафон -->
   <g transform="rotate(8 175 120)">
     <path d="M150 74 Q175 58 200 74 L232 168 L118 168 Z" fill="url(#shade)" stroke="#4a554c" stroke-width="1.5"/>
@@ -212,7 +213,7 @@ _LAMP = """
   window.addEventListener("resize", place);
   place();
 
-  function toggle() { var on = !body.classList.contains("on"); apply(on); hum(on); }
+  function toggle() { var on = !body.classList.contains("on"); nextColor(); apply(on); hum(on); }
 
   // Шнурок-резинка: верх закреплён, бусину тянут в любую сторону; чем дальше, тем туже.
   // Отпустили — бусина пружиной возвращается и покачивается. Потянули заметно или нажали — свет переключается.
@@ -278,26 +279,21 @@ _LAMP = """
   cord.addEventListener("pointercancel", release);
   draw();
 
-  // Цвет плавно перетекает по кругу, пока лампа горит.
-  var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
-  var STEP = 2600;  // мс на один цвет
-  var phase = 0, last = null;
-  function paint(ph) {
-    var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
-    f = f * f * (3 - 2 * f);
-    var a = colors[k], b = colors[(k + 1) % n];
-    var c = [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * f); }).join(", ");
-    document.documentElement.style.setProperty("--c", c);
-    if (parentBody) parentBody.style.setProperty("--lamp", c);
+  // Цвет: при каждом включении и выключении берётся новый, не такой же, как был.
+  var colors = COLORS, ci = 0;
+  try { ci = (parseInt(store && store.getItem("lampColor"), 10) || 0) % colors.length; } catch (e) {}
+  function setColor(i) {
+    ci = i;
+    document.documentElement.style.setProperty("--c", colors[i]);
+    if (parentBody) parentBody.style.setProperty("--lamp", colors[i]);
+    try { store && store.setItem("lampColor", String(i)); } catch (e) {}
   }
-  function tick(t) {
-    if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
-    last = t;
-    paint(phase);
-    requestAnimationFrame(tick);
+  function nextColor() {
+    var j = ci;
+    while (j === ci) j = Math.floor(Math.random() * colors.length);
+    setColor(j);
   }
-  paint(0);
-  requestAnimationFrame(tick);
+  setColor(ci);
 
   var saved = null;
   try { saved = store && store.getItem("lampOn"); } catch (e) {}
