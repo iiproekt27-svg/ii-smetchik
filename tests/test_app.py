@@ -48,7 +48,14 @@ def test_navigation_keeps_data():
 
 def test_styles_survive_html_sanitizer():
     """Если в тексте <style> есть «<» перед буквой, st.html молча выбрасывает весь блок стилей."""
-    assert not re.search(r"<[/\w]", style.CSS + home.HOME_CSS)
+    assert not re.search(r"<[/\w]", style.CSS + home.HOME_CSS + home.ROOM_CSS)
+
+
+def test_room_background():
+    from core import room_view
+    assert (Path(APP).parent / "static" / room_view.PHOTO).stat().st_size > 100_000
+    html = room_view.room_html()
+    assert "__CFG__" not in html and '"photo": "room.jpg"' in html and "loseContext" in html
 
 
 def test_panorama_files_and_html():
