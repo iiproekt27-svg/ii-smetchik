@@ -47,6 +47,12 @@ CSS = """
 [data-testid="stMetricValue"] { font-size: 1.65rem; letter-spacing: -.02em; }
 [data-testid="stTabs"] [data-testid="stTab"] { padding: 10px 4px; margin-right: 14px; }
 
+/* страница входа: карточка скрыта, пока лампа не сообщила, включена ли она (без вспышки при открытии).
+   Правило здесь, а не в core/login_lamp.py: этот стиль подключается первым. Если скрипт лампы не сработал,
+   через 3 секунды карточка появится сама — войти можно всегда. */
+body:not(.lamp-on):not(.lamp-off) .st-key-login_box { opacity: 0; animation: lamp-failsafe .6s ease 3s forwards; }
+@keyframes lamp-failsafe { to { opacity: 1; } }
+
 @media (max-width: 640px) {
   .brand span { display: none; }
   .st-key-nav { gap: 2px; }

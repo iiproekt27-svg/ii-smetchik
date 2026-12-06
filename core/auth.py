@@ -59,7 +59,7 @@ def require_login() -> None:
     lamp_col, form_col = st.columns([1.1, 1], vertical_alignment="center", gap="large")
     with lamp_col:
         lamp_login_header()
-    with form_col:
+    with form_col, st.container(key="login_box"):   # скрыт, пока лампа не загрузилась (core/style.py)
         login_title()
         with st.form("login"):
             login = st.text_input("Логин")

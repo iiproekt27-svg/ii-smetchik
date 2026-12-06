@@ -1,9 +1,10 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
 Шнурок тянется в любую сторону и пружинит обратно. Потянуть (или нажать) включает или выключает лампу:
-комната подсвечивается, лампа гудит и появляется карточка входа. При каждом щелчке свет берёт новый цвет.
+комната подсвечивается, лампа гудит и появляется карточка входа. При включении свет берёт случайный
+цвет и дальше плавно перетекает по кругу через все цвета.
 Здесь только оформление: проверка логина остаётся в core/auth.py.
-Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
+Пока лампа не загрузилась, форма скрыта; если JavaScript не сработал, форма появляется через 3 секунды.
 """
 import json
 
@@ -12,7 +13,7 @@ import streamlit.components.v1 as components
 
 from core.brand import MARK, NAME, TAGLINE
 
-# Цвета лампы: при каждом щелчке выбирается другой, вся страница входа перекрашивается.
+# Цвета лампы: свет плавно перетекает через них по кругу, вся страница входа перекрашивается.
 COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64", "255, 90, 80",
           "60, 230, 200", "250, 235, 90"]
 
@@ -39,7 +40,9 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
 /* заголовок и карточка входа */
 .lamp-head h1 { margin: 0 0 .15rem; font-weight: 600; letter-spacing: .01em; color: #f2f5f1; }
 .lamp-head p { margin: 0 0 1rem; color: rgba(255, 255, 255, .62); }
-.lamp-head, [data-testid="stForm"] {
+/* плавное появление и исчезание — только после того, как лампа загрузилась (класс lamp-ready);
+   при открытии страницы карточка сразу скрыта, без затухания */
+body.lamp-ready .lamp-head, body.lamp-ready [data-testid="stForm"] {
   transition: opacity .7s ease .15s, transform .7s ease .15s, box-shadow .7s ease, border-color .7s ease;
 }
 [data-testid="stForm"] {
@@ -97,6 +100,7 @@ body.lamp-off [data-testid="stAlertContainer"] {
   pointer-events: none;
 }
 body.lamp-off [data-testid="stForm"] { box-shadow: none; border-color: transparent; }
+/* до загрузки лампы карточку прячет core/style.py — он подключается раньше всех */
 </style>
 """
 
@@ -277,25 +281,42 @@ _LAMP = """
   cord.addEventListener("pointercancel", release);
   draw();
 
-  // Цвет: при каждом включении и выключении берётся новый, не такой же, как был.
-  var colors = COLORS, ci = 0;
-  try { ci = (parseInt(store && store.getItem("lampColor"), 10) || 0) % colors.length; } catch (e) {}
-  function setColor(i) {
-    ci = i;
-    document.documentElement.style.setProperty("--c", colors[i]);
-    if (parentBody) parentBody.style.setProperty("--lamp", colors[i]);
-    try { store && store.setItem("lampColor", String(i)); } catch (e) {}
+  // Цвет: при включении стартует со случайного (не того же, что в прошлый раз), а пока лампа горит —
+  // плавно перетекает по кругу через все цвета.
+  var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
+  var STEP = 2600;                                   // мс на один цвет
+  var phase = 0, last = null;
+  try { phase = (parseInt(store && store.getItem("lampColor"), 10) || 0) % colors.length; } catch (e) {}
+  function paint(ph) {
+    var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
+    f = f * f * (3 - 2 * f);
+    var a = colors[k], b = colors[(k + 1) % n];
+    var c = [0, 1, 2].map(function (i) { return Math.round(a[i] + (b[i] - a[i]) * f); }).join(", ");
+    document.documentElement.style.setProperty("--c", c);
+    if (parentBody) parentBody.style.setProperty("--lamp", c);
   }
   function nextColor() {
-    var j = ci;
-    while (j === ci) j = Math.floor(Math.random() * colors.length);
-    setColor(j);
+    var cur = Math.floor(phase) % colors.length, j = cur;
+    while (j === cur) j = Math.floor(Math.random() * colors.length);
+    phase = j; paint(phase);
+    try { store && store.setItem("lampColor", String(j)); } catch (e) {}
   }
-  setColor(ci);
+  function tick(t) {
+    if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
+    last = t;
+    paint(phase);
+    requestAnimationFrame(tick);
+  }
+  paint(phase);
+  requestAnimationFrame(tick);
 
   var saved = null;
   try { saved = store && store.getItem("lampOn"); } catch (e) {}
   apply(saved === "1");
+  // переходы включаем через два кадра, когда начальное состояние уже нарисовано
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    if (parentBody) parentBody.classList.add("lamp-ready");
+  }); });
 })();
 </script>
 </body></html>
