@@ -144,20 +144,18 @@ _LAMP = """
       <stop offset="0%" stop-color="#8a6a2e"/><stop offset="50%" stop-color="#e2b866"/><stop offset="100%" stop-color="#8a6a2e"/>
     </linearGradient>
   </defs>
-  <ellipse class="glow" cx="175" cy="210" rx="190" ry="170" fill="url(#g)"/>
+  <ellipse class="glow" cx="195" cy="215" rx="190" ry="170" fill="url(#g)"/>
   <!-- конус света вниз -->
-  <path class="cone" d="M128 168 L222 168 L300 380 L40 380 Z" fill="url(#c)"/>
+  <path class="cone" d="M126 175 L238 160 L340 380 L80 380 Z" fill="url(#c)"/>
   <!-- основание -->
   <ellipse cx="175" cy="380" rx="70" ry="12" fill="#0a0c0b"/>
   <rect x="110" y="364" width="130" height="16" rx="8" fill="#1b201c"/>
   <rect x="110" y="364" width="130" height="4" rx="2" fill="url(#brass)" opacity=".8"/>
-  <!-- штанга -->
-  <path d="M175 366 L140 260 L126 106" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M126 106 L145 98" stroke="url(#brass)" stroke-width="5" stroke-linecap="round"/>
-  <circle cx="140" cy="260" r="8" fill="#e2b866"/>
-  <circle cx="126" cy="106" r="7" fill="#e2b866"/>
+  <!-- штанга: нижнее плечо уходит влево, верхнее — вправо и прячется за плафон, крепление не видно -->
+  <path d="M175 366 L128 252 L146 125" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="128" cy="252" r="8" fill="#e2b866"/>
   <!-- плафон -->
-  <g transform="rotate(8 175 120)">
+  <g transform="rotate(-8 175 120)">
     <path d="M150 74 Q175 58 200 74 L232 168 L118 168 Z" fill="url(#shade)" stroke="#4a554c" stroke-width="1.5"/>
     <ellipse cx="175" cy="168" rx="57" ry="9" fill="#0d100e"/>
     <ellipse class="bulb-on" cx="175" cy="168" rx="50" ry="7" style="fill: rgb(var(--c))"/>
@@ -165,7 +163,7 @@ _LAMP = """
   </g>
   <!-- шнурок -->
   <!-- верх шнурка закреплён под плафоном, бусину можно тянуть в любую сторону -->
-  <path id="cordLine" d="M218 166 L218 262" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <path id="cordLine" d="M218 161 L218 262" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
   <g id="cord">
     <circle id="grip" cx="218" cy="268" r="24" fill="transparent"/>
     <circle id="bead" cx="218" cy="268" r="7" fill="url(#brass)"/>
@@ -219,7 +217,7 @@ _LAMP = """
   // Отпустили — бусина пружиной возвращается и покачивается. Потянули заметно или нажали — свет переключается.
   var line = document.getElementById("cordLine"), bead = document.getElementById("bead"),
       grip = document.getElementById("grip");
-  var AX = 218, AY = 166, RX = 218, RY = 268;     // точка крепления и место покоя бусины
+  var AX = 218, AY = 161, RX = 218, RY = 268;     // точка крепления и место покоя бусины
   var MAX = 120, TOGGLE = 26;                       // предел растяжения и порог переключения (в единицах рисунка)
   var x = RX, y = RY, vx = 0, vy = 0, drag = null, pulled = 0, raf = null, last = 0;
 
