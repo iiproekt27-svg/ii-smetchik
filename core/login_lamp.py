@@ -60,6 +60,15 @@ body.lamp-ready .lamp-head, body.lamp-ready [data-testid="stForm"] {
 [data-testid="stForm"] [data-testid="InputInstructions"] { color: rgba(255, 255, 255, .6); }
 [data-testid="stAlertContainer"] { background: rgba(207, 45, 86, .16); border: 1px solid rgba(255, 120, 140, .35); }
 [data-testid="stAlertContainer"], [data-testid="stAlertContainer"] p { color: #ffd9d4; }
+/* предупреждение и успех — своими цветами, не красным */
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {
+  background: rgba(255, 176, 64, .14); border-color: rgba(255, 190, 90, .4);
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) p { color: #ffe2b8; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {
+  background: rgba(90, 200, 120, .14); border-color: rgba(120, 220, 140, .4);
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) p { color: #d2f5d9; }
 [data-testid="stHeader"] button { color: #f2f5f1; }
 .lamp-head .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; color: #f2f5f1; }
 .lamp-head .logo img { width: 34px; height: 34px; }
