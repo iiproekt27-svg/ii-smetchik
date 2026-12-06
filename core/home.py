@@ -47,17 +47,23 @@ HOME_CSS = HIDE_SIDEBAR_CSS + """
 .hero p { max-width: 480px; margin: 0 0 8px; font: 400 1.25rem/1.5 var(--serif); color: var(--ash); }
 
 .sheet {
-  margin-top: 40px; background: var(--bone); border: 1px solid var(--stone); border-radius: 4px;
-  box-shadow: 0 18px 40px rgba(38, 37, 30, .08);
+  margin-top: 40px; overflow: hidden; border: 1px solid var(--stone); border-radius: 22px;
+  background: linear-gradient(160deg, rgba(20, 18, 18, .38), rgba(20, 18, 18, .22));
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 30px 70px rgba(5, 6, 12, .45);
+  color: var(--ink); text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+  transition: transform .35s cubic-bezier(.34, 1.3, .64, 1), box-shadow .35s;
 }
+.sheet:hover { transform: translateY(-4px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 40px 80px rgba(5, 6, 12, .55); }
 .sheet header, .sheet footer {
   display: flex; justify-content: space-between; gap: 16px; padding: 14px 20px; align-items: baseline;
 }
 .sheet header { border-bottom: 1px solid var(--stone); font: 400 .74rem var(--mono); color: var(--ash); }
 .sheet .row {
   display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 13px 20px;
-  border-bottom: 1px solid var(--stone); background: var(--paper);
+  border-bottom: 1px solid var(--stone); background: var(--paper); transition: background .2s;
 }
+.sheet .row:hover { background: rgba(255, 255, 255, .12); }
 .sheet .row b { font-weight: 500; font-size: .92rem; }
 .sheet .row i { font-style: normal; font-size: .92rem; text-align: right; white-space: nowrap; }
 .sheet .row code {
@@ -88,7 +94,7 @@ html, body { background: #151620; }
   border: 0; pointer-events: none;
 }
 
-/* текст поверх тёмной панорамы — светлый; карточка-смета остаётся «бумажной» */
+/* текст поверх тёмной панорамы — светлый, пример сметы — на матовом стекле */
 .hero, .feature, .legal, .eyebrow, .st-key-header { text-shadow: 0 1px 14px rgba(8, 9, 16, .55); }
 .hero h1, .feature h3, .brand b { color: #fbfaf6; }
 .hero h1 em, .feature small { color: #ff8a4c; }
@@ -98,54 +104,17 @@ html, body { background: #151620; }
 .st-key-nav [data-testid="stBaseButton-tertiary"], .st-key-nav [data-testid="stBaseButton-tertiary"] p {
   color: #fbfaf6;
 }
-.sheet { text-shadow: none; box-shadow: 0 30px 70px rgba(5, 6, 12, .5); }
 """
 
 
 # Раздел «Смета» (и «Параметры» — та же страница с боковой панелью): живое фото гостиной позади содержимого.
-# Общей панели нет: надписи и кнопки лежат прямо на фото.
+# Стекло, кнопки и тени под текстом — общие (core/style.py), здесь только сам фон.
 ROOM_CSS = """
-html, body { background: #ecebe6; }
+html, body { background: #2a2523; }
 .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stHeader"] {
   background: transparent !important;
 }
-[data-testid="stMainBlockContainer"] {
-  position: relative; z-index: 1;
-}
-/* надписи на фото лежат на светлых плашках по размеру текста — чётко, без размытого ореола */
-[data-testid="stMainBlockContainer"] :is(h1, h2, h3) {
-  display: inline-block; padding: .08em .4em .12em; margin-left: -.4em; border-radius: 4px;
-  background: rgba(250, 250, 247, .82);
-}
-[data-testid="stMainBlockContainer"] :is([data-testid="stCaptionContainer"] p, [data-testid="stWidgetLabel"] p,
-  [data-testid="stCheckbox"] p, .user) {
-  display: inline; padding: .12em .35em; border-radius: 4px; line-height: 1.9;
-  background: rgba(250, 250, 247, .9); -webkit-box-decoration-break: clone; box-decoration-break: clone;
-}
-[data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tablist"] {
-  padding: 0 6px; border-radius: 4px; background: rgba(250, 250, 247, .78);
-}
-[data-testid="stMainBlockContainer"] .brand {
-  padding: 4px 10px 4px 4px; margin-left: -4px; border-radius: 4px; background: rgba(250, 250, 247, .78);
-  width: fit-content;
-}
-/* карточки и поля полупрозрачные, серые пояснения темнее */
-[data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"] p { color: #26251e; font-weight: 500; }
-[data-testid="stMainBlockContainer"] .user, [data-testid="stMainBlockContainer"] .brand span { color: #3b3a33; }
-[data-testid="stMetric"], [data-testid="stFileUploaderDropzone"], [data-testid="stTextAreaRootElement"],
-[data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"], [data-testid="stExpander"] details {
-  background: rgba(247, 247, 244, .55) !important;
-}
-[data-testid="stMainBlockContainer"] [data-testid="stBaseButton-secondary"] { background: rgba(247, 247, 244, .7); }
-/* разделы вверху: чёткий тёмный текст на светлой подложке, без ореола */
-[data-testid="stMainBlockContainer"] .st-key-nav button { background: rgba(250, 250, 247, .78); }
-[data-testid="stMainBlockContainer"] .st-key-nav [data-testid="stBaseButton-secondary"] {
-  background: #fafaf7; border-color: rgba(38, 37, 30, .28);
-}
-[data-testid="stMainBlockContainer"] .st-key-nav p { color: #26251e; }
-[data-testid="stMainBlockContainer"] .st-key-header, [data-testid="stTabs"] [role="tablist"] {
-  border-color: rgba(38, 37, 30, .18);
-}
+[data-testid="stMainBlockContainer"] { position: relative; z-index: 1; }
 @media (max-width: 1100px) { [data-testid="stMainBlockContainer"] .user { display: none !important; } }
 .st-key-room { position: fixed !important; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
 .st-key-room iframe {
