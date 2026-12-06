@@ -21,13 +21,16 @@ HORIZON = 0.47         # где на фото линия горизонта (д�
 
 _HTML = """<!doctype html><html><head><meta charset="utf-8">
 <style>
-html, body { margin: 0; height: 100%; overflow: hidden; background: #ecebe6; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #2a2523; }
 #bg, canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-#bg { background: #ecebe6 center / cover no-repeat; }
+#bg { background: #2a2523 center / cover no-repeat; }
 canvas { opacity: 0; transition: opacity 1.4s ease; }
 canvas.ready { opacity: 1; }
-/* лёгкая светлая дымка по всему кадру: тёмные места фото не спорят с тёмным текстом поверх */
-#veil { position: fixed; inset: 0; pointer-events: none; background: rgba(250, 250, 247, .3); }
+/* лёгкое тёмное затемнение (как у стеклянного оформления): светлый текст поверх читается на любом месте фото */
+#veil {
+  position: fixed; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(18, 15, 14, .52), rgba(18, 15, 14, .36) 45%, rgba(18, 15, 14, .44));
+}
 </style></head><body>
 <div id="bg"></div><canvas aria-hidden="true"></canvas><div id="veil"></div>
 <script>
