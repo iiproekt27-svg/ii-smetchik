@@ -14,8 +14,6 @@ import secrets
 import streamlit as st
 
 ITERATIONS = 200_000
-# Тестовая учётная запись для преподавателя (логин teacher, пароль указан в отчёте КТ3 и README).
-DEFAULT_USERS = {"teacher": "0a91cf982e8e04d0$d96c5c2013e5dd0e487ae596fea681049705b3f420324092fd6c65cc14c0f133"}
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -27,7 +25,7 @@ def hash_password(password: str, salt: str | None = None) -> str:
 def users() -> dict[str, str]:
     raw = os.getenv("APP_USERS", "").strip()
     if not raw:
-        return dict(DEFAULT_USERS)
+        return {}
     pairs = (item.split(":", 1) for item in raw.split(",") if ":" in item)
     return {login.strip(): stored.strip() for login, stored in pairs}
 
@@ -61,6 +59,8 @@ def require_login() -> None:
         lamp_login_header()
     with form_col, st.container(key="login_box"):   # скрыт, пока лампа не загрузилась (core/style.py)
         login_title()
+        if not users():
+            st.warning("Вход не настроен: администратору нужно задать секрет APP_USERS.")
         with st.form("login"):
             login = st.text_input("Логин")
             password = st.text_input("Пароль", type="password")

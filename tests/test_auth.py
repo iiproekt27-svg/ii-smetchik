@@ -10,7 +10,7 @@ def test_password_check(monkeypatch):
     assert not auth.check("", "")
 
 
-def test_default_teacher_account_exists(monkeypatch):
+def test_no_built_in_accounts(monkeypatch):
     monkeypatch.delenv("APP_USERS", raising=False)
-    assert "teacher" in auth.users()
-    assert not auth.check("teacher", "")
+    assert auth.users() == {}
+    assert not auth.check("teacher", "any-password")
