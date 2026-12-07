@@ -7,10 +7,20 @@ showErrorDetails = false
 gatherUsageStats = false
 
 [server]
-# Отдаёт файлы из папки static/ (фон страницы)
+# Отдаёт файлы из папки static/
 enableStaticServing = true
 
+# Тёмное стекло поверх фото, правила — в DESIGN.md
 [theme]
-# Стеклянное оформление рассчитано на тёмную тему
 base = "dark"
 primaryColor = "#7ddc5a"
+textColor = "#fbfaf6"
+linkColor = "#ff8a4c"
+borderColor = "rgba(255, 255, 255, 0.26)"
+secondaryBackgroundColor = "rgba(20, 18, 18, 0.32)"
+showWidgetBorder = true
+baseRadius = "14px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, sans-serif"
+codeFont = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
+headingFontWeights = [400, 400, 500, 500, 500, 500]
+chartCategoricalColors = ["#3fd6b5", "#f2b35b", "#ff8a4c", "#b8b7b0", "#ff6b8b"]

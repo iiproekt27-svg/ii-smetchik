@@ -1,18 +1,21 @@
 """Оформление страницы входа: тёмная комната и настольная лампа со шнурком.
 
-Потянуть шнурок (или нажать на него) включает лампу: комната подсвечивается, лампа гудит и появляется
-карточка входа. Пока лампа горит, цвет света сам плавно меняется (зелёный, голубой, фиолетовый,
-розовый, янтарный).
+Шнурок тянется в любую сторону и пружинит обратно. Потянуть (или нажать) включает или выключает лампу:
+комната подсвечивается, лампа гудит и появляется карточка входа. При включении свет берёт случайный
+цвет и дальше плавно перетекает по кругу через все цвета.
 Здесь только оформление: проверка логина остаётся в core/auth.py.
-Если JavaScript не сработал, класс lamp-off не ставится и форма видна сразу, так что войти можно всегда.
+Пока лампа не загрузилась, форма скрыта; если JavaScript не сработал, форма появляется через 3 секунды.
 """
 import json
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-# Цвета лампы (как в образце): выбираются кружками под лампой, вся страница входа перекрашивается.
-COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64"]
+from core.brand import MARK, NAME, TAGLINE
+
+# Цвета лампы: свет плавно перетекает через них по кругу, вся страница входа перекрашивается.
+COLORS = ["125, 220, 90", "64, 200, 255", "168, 110, 255", "255, 92, 170", "255, 176, 64", "255, 90, 80",
+          "60, 230, 200", "250, 235, 90"]
 
 _CSS = """
 <style>
@@ -37,7 +40,9 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
 /* заголовок и карточка входа */
 .lamp-head h1 { margin: 0 0 .15rem; font-weight: 600; letter-spacing: .01em; color: #f2f5f1; }
 .lamp-head p { margin: 0 0 1rem; color: rgba(255, 255, 255, .62); }
-.lamp-head, [data-testid="stForm"] {
+/* плавное появление и исчезание — только после того, как лампа загрузилась (класс lamp-ready);
+   при открытии страницы карточка сразу скрыта, без затухания */
+body.lamp-ready .lamp-head, body.lamp-ready [data-testid="stForm"] {
   transition: opacity .7s ease .15s, transform .7s ease .15s, box-shadow .7s ease, border-color .7s ease;
 }
 [data-testid="stForm"] {
@@ -48,6 +53,26 @@ iframe[title="st.iframe"], [data-testid="stIFrame"] { background: transparent; b
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 20px 50px rgba(0, 0, 0, .55), 0 0 60px rgba(var(--lamp), .18);
 }
 [data-testid="stForm"] label p { color: rgba(255, 255, 255, .75); font-size: .85rem; }
+/* сайт светлый, а страница входа тёмная: поля и сообщение об ошибке перекрашиваются здесь */
+[data-testid="stForm"] input { background: transparent; color: #f2f5f1; caret-color: #f2f5f1; }
+[data-testid="stForm"] [data-testid="stTextInputRootElement"] * { background-color: transparent; }
+[data-testid="stForm"] [data-testid="stTextInputRootElement"] button { color: rgba(255, 255, 255, .75); }
+[data-testid="stForm"] [data-testid="InputInstructions"] { color: rgba(255, 255, 255, .6); }
+[data-testid="stAlertContainer"] { background: rgba(207, 45, 86, .16); border: 1px solid rgba(255, 120, 140, .35); }
+[data-testid="stAlertContainer"], [data-testid="stAlertContainer"] p { color: #ffd9d4; }
+/* предупреждение и успех — своими цветами, не красным */
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {
+  background: rgba(255, 176, 64, .14); border-color: rgba(255, 190, 90, .4);
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) p { color: #ffe2b8; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {
+  background: rgba(90, 200, 120, .14); border-color: rgba(120, 220, 140, .4);
+}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) p { color: #d2f5d9; }
+[data-testid="stHeader"] button { color: #f2f5f1; }
+.lamp-head .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; color: #f2f5f1; }
+.lamp-head .logo img { width: 34px; height: 34px; }
+.lamp-head .logo b { font-size: 1.35rem; font-weight: 500; }
 [data-testid="stForm"] [data-testid="stTextInputRootElement"] {
   background: rgba(255, 255, 255, .05);
   border: 1px solid rgba(255, 255, 255, .14);
@@ -84,6 +109,7 @@ body.lamp-off [data-testid="stAlertContainer"] {
   pointer-events: none;
 }
 body.lamp-off [data-testid="stForm"] { box-shadow: none; border-color: transparent; }
+/* до загрузки лампы карточку прячет core/style.py — он подключается раньше всех */
 </style>
 """
 
@@ -99,10 +125,9 @@ _LAMP = """
   body.on .glow, body.on .cone, body.on .bulb-on { opacity: 1; }
   body.on .glow { animation: flicker .5s ease 1; }
   @keyframes flicker { 0% {opacity:0} 20% {opacity:1} 30% {opacity:.3} 45% {opacity:1} 55% {opacity:.6} 100% {opacity:1} }
-  #cord { cursor: grab; }
-  #cord:active { cursor: grabbing; }
-  #cordGroup { transition: transform .45s cubic-bezier(.3, 1.8, .5, 1); }
-  #cordGroup.drag { transition: none; }
+  #cord { cursor: grab; touch-action: none; }
+  body.drag, body.drag #cord { cursor: grabbing; }
+  body.drag .hint { opacity: 0; }
   .hint { position: absolute; left: 0; top: 0; padding: 6px 10px; border-radius: 8px;
           background: rgba(20, 24, 21, .92); border: 1px solid rgba(255,255,255,.14);
           color: #e8ece7; font-size: 13px; white-space: nowrap; pointer-events: none;
@@ -132,36 +157,34 @@ _LAMP = """
       <stop offset="0%" stop-color="#8a6a2e"/><stop offset="50%" stop-color="#e2b866"/><stop offset="100%" stop-color="#8a6a2e"/>
     </linearGradient>
   </defs>
-  <ellipse class="glow" cx="175" cy="210" rx="190" ry="170" fill="url(#g)"/>
+  <ellipse class="glow" cx="195" cy="215" rx="190" ry="170" fill="url(#g)"/>
   <!-- конус света вниз -->
-  <path class="cone" d="M128 168 L222 168 L300 380 L40 380 Z" fill="url(#c)"/>
+  <path class="cone" d="M126 175 L238 160 L340 380 L80 380 Z" fill="url(#c)"/>
   <!-- основание -->
   <ellipse cx="175" cy="380" rx="70" ry="12" fill="#0a0c0b"/>
   <rect x="110" y="364" width="130" height="16" rx="8" fill="#1b201c"/>
   <rect x="110" y="364" width="130" height="4" rx="2" fill="url(#brass)" opacity=".8"/>
-  <!-- штанга -->
-  <path d="M175 366 L140 260 L196 150" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="140" cy="260" r="8" fill="#e2b866"/>
-  <circle cx="196" cy="150" r="7" fill="#e2b866"/>
+  <!-- штанга: нижнее плечо уходит влево, верхнее — вправо и прячется за плафон, крепление не видно -->
+  <path d="M175 366 L128 252 L146 125" stroke="url(#brass)" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="128" cy="252" r="8" fill="#e2b866"/>
   <!-- плафон -->
-  <g transform="rotate(8 175 120)">
+  <g transform="rotate(-8 175 120)">
     <path d="M150 74 Q175 58 200 74 L232 168 L118 168 Z" fill="url(#shade)" stroke="#4a554c" stroke-width="1.5"/>
     <ellipse cx="175" cy="168" rx="57" ry="9" fill="#0d100e"/>
     <ellipse class="bulb-on" cx="175" cy="168" rx="50" ry="7" style="fill: rgb(var(--c))"/>
     <ellipse cx="175" cy="74" rx="12" ry="5" fill="url(#brass)"/>
   </g>
   <!-- шнурок -->
-  <g id="cordGroup">
-    <line x1="218" y1="166" x2="218" y2="262" stroke="#c9a45a" stroke-width="2"/>
-    <g id="cord">
-      <rect x="198" y="240" width="40" height="60" fill="transparent"/>
-      <circle cx="218" cy="268" r="7" fill="url(#brass)"/>
-    </g>
+  <!-- верх шнурка закреплён под плафоном, бусину можно тянуть в любую сторону -->
+  <path id="cordLine" d="M218 161 L218 262" stroke="#c9a45a" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <g id="cord">
+    <circle id="grip" cx="218" cy="268" r="24" fill="transparent"/>
+    <circle id="bead" cx="218" cy="268" r="7" fill="url(#brass)"/>
   </g>
 </svg>
 <script>
 (function () {
-  var body = document.body, group = document.getElementById("cordGroup"), cord = document.getElementById("cord");
+  var body = document.body, cord = document.getElementById("cord");
   var hint = document.getElementById("hint"), svg = document.querySelector("svg");
   var parentBody = null;
   try { parentBody = window.parent.document.body; } catch (e) {}
@@ -201,32 +224,78 @@ _LAMP = """
   window.addEventListener("resize", place);
   place();
 
-  function toggle() { var on = !body.classList.contains("on"); apply(on); hum(on); }
+  function toggle() { var on = !body.classList.contains("on"); nextColor(); apply(on); hum(on); }
 
-  var startY = null, moved = 0;
+  // Шнурок-резинка: верх закреплён, бусину тянут в любую сторону; чем дальше, тем туже.
+  // Отпустили — бусина пружиной возвращается и покачивается. Потянули заметно или нажали — свет переключается.
+  var line = document.getElementById("cordLine"), bead = document.getElementById("bead"),
+      grip = document.getElementById("grip");
+  var AX = 218, AY = 161, RX = 218, RY = 268;     // точка крепления и место покоя бусины
+  var MAX = 120, TOGGLE = 26;                       // предел растяжения и порог переключения (в единицах рисунка)
+  var x = RX, y = RY, vx = 0, vy = 0, drag = null, pulled = 0, raf = null, last = 0;
+
+  function draw() {
+    // при движении шнурок слегка выгибается против скорости — видно, что он упругий
+    var mx = (AX + x) / 2 - vx * 0.012, my = (AY + y) / 2 - vy * 0.012;
+    line.setAttribute("d", "M" + AX + " " + AY + " Q" + mx.toFixed(1) + " " + my.toFixed(1) + " " +
+                      x.toFixed(1) + " " + (y - 6).toFixed(1));
+    bead.setAttribute("cx", x.toFixed(1)); bead.setAttribute("cy", y.toFixed(1));
+    grip.setAttribute("cx", x.toFixed(1)); grip.setAttribute("cy", y.toFixed(1));
+  }
+  function toSvg(e) {
+    var p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+    return p.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function follow(e) {
+    var p = toSvg(e), dx = p.x - drag.ox - RX, dy = p.y - drag.oy - RY, d = Math.hypot(dx, dy);
+    var k = d ? MAX * Math.tanh(d / MAX) / d : 0;   // мягкий предел, как у резинки
+    var nx = RX + dx * k, ny = RY + dy * k;
+    var now = performance.now(), dt = Math.max(8, now - last) / 1000;
+    vx = (nx - x) / dt; vy = (ny - y) / dt; last = now;
+    x = Math.min(392, Math.max(8, nx)); y = Math.min(412, Math.max(AY + 12, ny));
+    pulled = Math.max(pulled, Math.hypot(x - RX, y - RY));
+    draw();
+  }
+  function spring(t) {
+    var dt = Math.min(0.032, (t - (spring.t || t)) / 1000 || 0.016); spring.t = t;
+    var ax = -170 * (x - RX) - 7 * vx, ay = -170 * (y - RY) - 7 * vy;
+    vx += ax * dt; vy += ay * dt; x += vx * dt; y += vy * dt;
+    draw();
+    if (Math.hypot(x - RX, y - RY) < 0.05 && Math.hypot(vx, vy) < 0.5) {
+      x = RX; y = RY; vx = vy = 0; draw(); raf = null; spring.t = 0; return;
+    }
+    raf = requestAnimationFrame(spring);
+  }
+  function letGo() {
+    if (!raf) { spring.t = 0; raf = requestAnimationFrame(spring); }
+  }
+
   cord.addEventListener("pointerdown", function (e) {
-    startY = e.clientY; moved = 0; group.classList.add("drag");
+    if (raf) { cancelAnimationFrame(raf); raf = null; }
+    var p = toSvg(e);
+    drag = { ox: p.x - x, oy: p.y - y }; pulled = 0; last = performance.now();
+    body.classList.add("drag");
     cord.setPointerCapture(e.pointerId);
+    e.preventDefault();
   });
-  cord.addEventListener("pointermove", function (e) {
-    if (startY === null) return;
-    moved = Math.max(0, Math.min(60, e.clientY - startY));
-    group.style.transform = "translateY(" + moved + "px)";
-  });
+  cord.addEventListener("pointermove", function (e) { if (drag) follow(e); });
   function release() {
-    if (startY === null) return;
-    startY = null; group.classList.remove("drag");
-    if (moved < 4) { group.style.transform = "translateY(22px)"; setTimeout(function () { group.style.transform = ""; }, 120); }
-    else group.style.transform = "";
-    toggle();
+    if (!drag) return;
+    drag = null; body.classList.remove("drag");
+    if (pulled < 4) vy += 260;            // простое нажатие — короткий рывок вниз
+    if (pulled < 4 || pulled > TOGGLE) toggle();
+    letGo();
   }
   cord.addEventListener("pointerup", release);
   cord.addEventListener("pointercancel", release);
+  draw();
 
-  // Цвет плавно перетекает по кругу, пока лампа горит.
+  // Цвет: при включении стартует со случайного (не того же, что в прошлый раз), а пока лампа горит —
+  // плавно перетекает по кругу через все цвета.
   var colors = COLORS.map(function (c) { return c.split(",").map(Number); });
-  var STEP = 2600;  // мс на один цвет
+  var STEP = 2600;                                   // мс на один цвет
   var phase = 0, last = null;
+  try { phase = (parseInt(store && store.getItem("lampColor"), 10) || 0) % colors.length; } catch (e) {}
   function paint(ph) {
     var n = colors.length, k = Math.floor(ph) % n, f = ph - Math.floor(ph);
     f = f * f * (3 - 2 * f);
@@ -235,18 +304,28 @@ _LAMP = """
     document.documentElement.style.setProperty("--c", c);
     if (parentBody) parentBody.style.setProperty("--lamp", c);
   }
+  function nextColor() {
+    var cur = Math.floor(phase) % colors.length, j = cur;
+    while (j === cur) j = Math.floor(Math.random() * colors.length);
+    phase = j; paint(phase);
+    try { store && store.setItem("lampColor", String(j)); } catch (e) {}
+  }
   function tick(t) {
     if (last !== null && body.classList.contains("on")) phase = (phase + (t - last) / STEP) % colors.length;
     last = t;
     paint(phase);
     requestAnimationFrame(tick);
   }
-  paint(0);
+  paint(phase);
   requestAnimationFrame(tick);
 
   var saved = null;
   try { saved = store && store.getItem("lampOn"); } catch (e) {}
   apply(saved === "1");
+  // переходы включаем через два кадра, когда начальное состояние уже нарисовано
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    if (parentBody) parentBody.classList.add("lamp-ready");
+  }); });
 })();
 </script>
 </body></html>
@@ -260,4 +339,5 @@ def lamp_login_header() -> None:
 
 
 def login_title() -> None:
-    st.html('<div class="lamp-head"><h1>Вход</h1><p>ИИ-сметчик · смета ремонта за минуту</p></div>')
+    st.html(f'<div class="lamp-head"><div class="logo">{MARK}<b>{NAME}</b></div><h1>Вход</h1>'
+            f'<p>{TAGLINE} · смета ремонта за минуту</p></div>')

@@ -1,10 +1,11 @@
 """Прогон Streamlit-приложения без браузера: таблицы объекта -> ObjectSpec -> смета."""
+import re
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from core import calculate, load_rates
-from core.home import TAB_3D, TAB_ESTIMATE, TAB_INPUT
+from core import calculate, home, load_rates, style, validation
+from core.home import TAB_3D, TAB_INPUT
 from tests.test_core import sample_spec
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -19,7 +20,9 @@ def test_app_roundtrip():
     at.run()
     assert not at.exception
     rebuilt = at.session_state["spec_current"]
-    assert rebuilt.rooms == spec.rooms
+    # площадь и периметр дописываются по длине и ширине, остальное — как было
+    assert rebuilt.rooms == validation.autofill(spec.rooms, spec.rooms)[0]
+    assert all(r.area and r.perimeter for r in rebuilt.rooms if r.length and r.width)
     assert rebuilt.openings == spec.openings
     assert rebuilt.extra_works == spec.extra_works
     _, est, _ = calculate(spec, load_rates())
@@ -39,9 +42,37 @@ def test_navigation_keeps_data():
     at.button(key="nav_params").click().run()
     assert at.session_state["page"] == "params" and at.sidebar.number_input
     at.button(key="nav_home").click().run()
-    at.button(key="go_export").click().run()
+    assert at.session_state["page"] == "home"
+    at.button(key="start").click().run()
     assert not at.exception
-    assert at.session_state["tab"] == TAB_ESTIMATE and at.session_state["desc"] == "Кухня 3×4 м"
+    assert at.session_state["tab"] == TAB_INPUT and at.session_state["desc"] == "Кухня 3×4 м"
+
+
+def test_styles_survive_html_sanitizer():
+    """Если в тексте <style> есть «<» перед буквой, st.html молча выбрасывает весь блок стилей."""
+    assert not re.search(r"<[/\w]", style.CSS + home.HOME_CSS + home.ROOM_CSS)
+
+
+def test_room_background():
+    from core import room_view
+    assert (Path(APP).parent / "static" / room_view.PHOTO).stat().st_size > 100_000
+    html = room_view.room_html()
+    assert "__CFG__" not in html and '"photo": "room.jpg"' in html and "loseContext" in html
+
+
+def test_panorama_files_and_html():
+    from core import panorama
+    for name in panorama.FACES:
+        assert (panorama.PANO_DIR / name).stat().st_size > 10_000
+    html = panorama.panorama_html()
+    assert "__" not in html.replace("__proto__", "")       # все подстановки сделаны
+    assert html.count("texture2D(t") == 6
+
+
+def test_home_sample_matches_engine():
+    rows, total = home.sample_estimate()
+    assert len(rows) == 4 and all(r["formula"] for r in rows)
+    assert total > 0
 
 
 def test_login_gate(monkeypatch):
