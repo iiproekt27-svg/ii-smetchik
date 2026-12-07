@@ -124,7 +124,10 @@ def test_rates_helpers_and_table():
     row = RATES.loc["FLR-01"]
     assert first_url(row["source_work"]) == "https://proff-remont.kz/ceny/"
     assert "http" not in source_note(row["source_material"])
-    assert checked_on(row) == "29.11.2026"
+    # даты в справочнике меняются при еженедельной проверке цен, поэтому дату проверяем на своей строке
+    assert checked_on({"source_work": "прайс (21.11.2026)", "source_material": "Kaspi (07.12.2026); (30.11.2026)"}) == "07.12.2026"
+    assert checked_on({"source_work": "—", "source_material": "оценка"}) == ""
+    assert checked_on(row)
     own = apply_overrides(RATES, {"FLR-04": {"price_work": 2000}, "XXX": {"price_work": 1}})
     assert own.loc["FLR-04", "price_work"] == 2000 and own.loc["FLR-04", "user_price"]
     assert own.loc["FLR-05", "price_work"] == RATES.loc["FLR-05", "price_work"]
